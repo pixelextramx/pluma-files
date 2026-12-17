@@ -12,7 +12,16 @@ rastreo. Motor de archivos en **Rust** y pantalla en
 
 [Read in English](README.en.md)
 
-![Pluma Files](docs/pluma-promo-principal.webp)
+
+## Capturas
+
+| Inicio | Música | Ecualizador |
+|---|---|---|
+| ![Inicio](docs/capturas/inicio.png) | ![Música](docs/capturas/musica.png) | ![Ecualizador](docs/capturas/ecualizador.png) |
+
+| Letra sincronizada | Video | Comprimido |
+|---|---|---|
+| ![Letra](docs/capturas/letra-sincronizada.png) | ![Video](docs/capturas/video.png) | ![Comprimido](docs/capturas/comprimido.png) |
 
 ## Funciones
 
@@ -50,9 +59,6 @@ rastreo. Motor de archivos en **Rust** y pantalla en
   ocultos configurables y diagnóstico de fallos
   compartible sin rutas personales.
 
-![Multimedia](docs/pluma-promo-multimedia.webp)
-![Archivos](docs/pluma-promo-archivos.webp)
-![Todas las funciones](docs/pluma-promo-todas-funciones.webp)
 
 ## Requisitos
 

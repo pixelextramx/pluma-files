@@ -12,7 +12,16 @@ views, bridged with UniFFI.
 
 [Leer en español](README.md)
 
-![Pluma Files](docs/pluma-promo-principal.webp)
+
+## Screenshots
+
+| Home | Music | Equalizer |
+|---|---|---|
+| ![Home](docs/capturas/inicio.png) | ![Music](docs/capturas/musica.png) | ![Equalizer](docs/capturas/ecualizador.png) |
+
+| Synced lyrics | Video | Archive |
+|---|---|---|
+| ![Lyrics](docs/capturas/letra-sincronizada.png) | ![Video](docs/capturas/video.png) | ![Archive](docs/capturas/comprimido.png) |
 
 ## Features
 
