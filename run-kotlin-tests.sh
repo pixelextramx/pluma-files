@@ -25,7 +25,8 @@ ANDROID_JAR="$(ls "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort | ta
 
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
-SRC="app/src/main/java/com/plumafiles/app/FileUtils.kt
+SRC="app/src/main/java/com/plumafiles/app/Strings.kt
+app/src/main/java/com/plumafiles/app/FileUtils.kt
 app/src/main/java/com/plumafiles/app/Catalog.kt
 app/src/main/java/com/plumafiles/app/Analysis.kt
 app/src/main/java/com/plumafiles/app/PlumaProvider.kt
@@ -35,10 +36,16 @@ app/src/main/java/com/plumafiles/app/OfficePrintMath.kt
 app/src/main/java/com/plumafiles/app/EqModel.kt
 app/src/main/java/com/plumafiles/app/PullRefresh.kt
 app/src/main/java/com/plumafiles/app/SearchModel.kt
+app/src/main/java/com/plumafiles/app/SearchIndex.kt
 app/src/main/java/com/plumafiles/app/PlaybackModel.kt
 app/src/main/java/com/plumafiles/app/ListDiff.kt
 app/src/main/java/com/plumafiles/app/AudioOutputModel.kt
 app/src/main/java/com/plumafiles/app/VideoHoldModel.kt
+app/src/main/java/com/plumafiles/app/BatchRename.kt
+app/src/main/java/com/plumafiles/app/Tags.kt
+app/src/main/java/com/plumafiles/app/MusicLibrary.kt
+app/src/main/java/com/plumafiles/app/FastScroll.kt
+app/src/main/java/com/plumafiles/app/ThumbQueue.kt
 app/src/test/java/com/plumafiles/app/PlumaUnitTest.kt"
 
 CACHE="$HOME/.gradle/caches/modules-2/files-2.1"

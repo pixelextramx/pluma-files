@@ -5,7 +5,7 @@
          Sin permiso de internet a propósito: la app no se conecta a nada. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
-    <!-- v0.2.1: para abrir el instalador del sistema cuando el usuario
+    <!-- v0.2.1: para abrir el instalador del sistema cuando Kevin
          toca un .apk. Solo se usa para ese APK que él toque;
          Android además pide permitir "instalar apps desconocidas"
          para Pluma Files la primera vez. -->
@@ -20,6 +20,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- v1.1.0: bloquear carpetas con huella (BiometricPrompt
+         del sistema; también acepta el PIN del teléfono). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <application
         android:name=".PlumaApp"
@@ -56,6 +60,14 @@
             android:exported="false"
             android:launchMode="singleTop" />
 
+        <!-- Biblioteca de música (v1.1.0): listas, artistas,
+             álbumes, favoritas, historial y estadísticas.
+             No exportada: solo se entra desde Pluma Files. -->
+        <activity
+            android:name=".MusicLibraryActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false" />
+
         <!-- Ecualizador de música con motor propio en Rust
              (v0.3.26). No exportado: solo se entra desde el
              reproductor de música. -->
@@ -69,6 +81,14 @@
              solo se entra desde Pluma Files. Solo lectura. -->
         <activity
             android:name=".TextReaderActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false" />
+
+        <!-- Lector EPUB interno (v1.0.6, motor Rust).
+             No exportado: solo se entra desde Pluma Files.
+             Solo lectura. -->
+        <activity
+            android:name=".EpubReaderActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:exported="false" />
 
@@ -109,6 +129,39 @@
             android:name=".MusicService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Widget de música (v1.1.0): título/artista y
+             anterior/reproducir-pausar/siguiente en la
+             pantalla de inicio. No exportado: el sistema
+             entrega las actualizaciones del widget y los
+             botones llegan por PendingIntent propios. -->
+        <receiver
+            android:name=".MusicWidget"
+            android:exported="false"
+            android:label="Música de Pluma Files">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/music_widget_info" />
+        </receiver>
+
+        <!-- Android Auto (v1.1.0): servicio de navegación de
+             música del framework para el coche. Exportado
+             porque quien lo enlaza es Android Auto; solo
+             lista y reproduce audio local, sin internet. -->
+        <service
+            android:name=".PlumaAutoService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
 
         <!-- Sirve archivos a otras apps al compartir/abrir, con URIs
              content:// seguras y permiso temporal por intent.

@@ -324,7 +324,8 @@ class ImageViewerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PlumaDiagnostics.noteZone("Visor de imágenes")
+        L.init(this)
+        PlumaDiagnostics.noteZone(L.t("Visor de imágenes"))
         try {
             // La galería llega en memoria (ListHandoff): pasar
             // 30 mil rutas por el Intent reventaba el límite
@@ -344,7 +345,7 @@ class ImageViewerActivity : Activity() {
             show(index)
         } catch (e: Throwable) {
             Toast.makeText(
-                this, "No se pudo abrir el visor de imágenes",
+                this, L.t("No se pudo abrir el visor de imágenes"),
                 Toast.LENGTH_LONG
             ).show()
             finish()
@@ -353,7 +354,7 @@ class ImageViewerActivity : Activity() {
 
     override fun finish() {
         // Al volver, la lista queda en la foto actual, aunque
-        // el autor haya avanzado deslizando (v0.3.2).
+        // Kevin haya avanzado deslizando (v0.3.2).
         ReturnAnchor.set(paths.getOrNull(index))
         super.finish()
     }
@@ -440,7 +441,7 @@ class ImageViewerActivity : Activity() {
             v.setPadding(v.paddingLeft, dpImg(10) + top, v.paddingRight, v.paddingBottom)
             insets
         }
-        header.addView(iconBarButton(PromoIcon.BACK, "Volver", 28) { finish() })
+        header.addView(iconBarButton(PromoIcon.BACK, L.t("Volver"), 28) { finish() })
         header.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -457,14 +458,14 @@ class ImageViewerActivity : Activity() {
             }
         }
         favButton = FrameLayout(this).apply {
-            contentDescription = "Marcar como favorito"
+            contentDescription = L.t("Marcar como favorito")
             isClickable = true
             layoutParams = LinearLayout.LayoutParams(dpImg(52), dpImg(52))
             addView(favIcon)
             setOnClickListener { toggleFavorite() }
         }
         header.addView(favButton)
-        header.addView(iconBarButton(PromoIcon.MORE, "Más opciones", 27) {
+        header.addView(iconBarButton(PromoIcon.MORE, L.t("Más opciones"), 27) {
             showMenu()
         })
         root.addView(header)
@@ -489,12 +490,12 @@ class ImageViewerActivity : Activity() {
             v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, dpImg(8) + bottom)
             insets
         }
-        bottomBar.addView(actionButton(PromoIcon.EDIT, "Editar") { editCurrent() })
-        bottomBar.addView(actionButton(PromoIcon.SHARE, "Compartir") { shareCurrent() })
+        bottomBar.addView(actionButton(PromoIcon.EDIT, L.t("Editar")) { editCurrent() })
+        bottomBar.addView(actionButton(PromoIcon.SHARE, L.t("Compartir")) { shareCurrent() })
         bottomBar.addView(actionButton(PromoIcon.WALLPAPER, "Fondo") { setWallpaper() })
-        bottomBar.addView(actionButton(PromoIcon.ROTATE, "Girar") { rotateCurrent() })
-        bottomBar.addView(actionButton(PromoIcon.INFO, "Info") { showInfo() })
-        bottomBar.addView(actionButton(PromoIcon.TRASH, "Borrar") { confirmDelete() })
+        bottomBar.addView(actionButton(PromoIcon.ROTATE, L.t("Girar")) { rotateCurrent() })
+        bottomBar.addView(actionButton(PromoIcon.INFO, L.t("Info")) { showInfo() })
+        bottomBar.addView(actionButton(PromoIcon.TRASH, L.t("Borrar")) { confirmDelete() })
         root.addView(bottomBar)
 
         setContentView(root)
@@ -588,7 +589,7 @@ class ImageViewerActivity : Activity() {
         index = newIndex.coerceIn(0, paths.size - 1)
         val path = paths[index]
         titleView.text = names.getOrElse(index) { File(path).name }
-        counterView.text = "${index + 1} de ${paths.size}"
+        counterView.text = L.t("{0} de {1}", index + 1, paths.size)
         updateFavButton()
         val gen = ++generation
 
@@ -639,12 +640,12 @@ class ImageViewerActivity : Activity() {
             favButton.background =
                 if (isFav) promoPill(this, pal, true) else null
             favButton.contentDescription =
-                if (isFav) "Quitar de favoritos" else "Marcar como favorito"
+                if (isFav) L.t("Quitar de favoritos") else L.t("Marcar como favorito")
         } catch (e: Throwable) {
             favIcon.icon = PromoIcon.HEART
             favIcon.iconColor = Color.WHITE
             favButton.background = null
-            favButton.contentDescription = "Marcar como favorito"
+            favButton.contentDescription = L.t("Marcar como favorito")
         }
     }
 
@@ -661,13 +662,13 @@ class ImageViewerActivity : Activity() {
             updateFavButton()
             Toast.makeText(
                 this,
-                if (nowFav) "Marcado como favorito"
-                else "Quitado de favoritos",
+                if (nowFav) L.t("Marcado como favorito")
+                else L.t("Quitado de favoritos"),
                 Toast.LENGTH_SHORT
             ).show()
         } catch (e: Throwable) {
             Toast.makeText(
-                this, "No se pudo guardar el favorito", Toast.LENGTH_LONG
+                this, L.t("No se pudo guardar el favorito"), Toast.LENGTH_LONG
             ).show()
         }
     }
@@ -842,16 +843,16 @@ class ImageViewerActivity : Activity() {
 
     private fun showMenu() {
         val options = listOf<Pair<String, () -> Unit>>(
-            "Editar aquí" to { editCurrent() },
-            "Compartir" to { shareCurrent() },
-            "Poner de fondo de pantalla" to { setWallpaper() },
-            "Girar" to { rotateCurrent() },
-            "Información" to { showInfo() },
-            "Abrir con otra app" to { openFile(this, currentItem()) },
-            "Borrar (a la papelera)" to { confirmDelete() }
+            L.t("Editar aquí") to { editCurrent() },
+            L.t("Compartir") to { shareCurrent() },
+            L.t("Poner de fondo de pantalla") to { setWallpaper() },
+            L.t("Girar") to { rotateCurrent() },
+            L.t("Información") to { showInfo() },
+            L.t("Abrir con otra app") to { openFile(this, currentItem()) },
+            L.t("Borrar (a la papelera)") to { confirmDelete() }
         )
         showPlumaMenu(
-            title = names.getOrElse(index) { "Imagen" },
+            title = names.getOrElse(index) { L.t("Imagen") },
             fallbackIcon = PromoIcon.ALBUM,
             options = options
         )
@@ -864,8 +865,8 @@ class ImageViewerActivity : Activity() {
         if (item.extension == "ico") {
             Toast.makeText(
                 this,
-                "Los iconos .ico no se editan en Pluma; " +
-                    "ábrelo con otra app si necesitas cambiarlo",
+                L.t("Los iconos .ico no se editan en Pluma; ") +
+                    L.t("ábrelo con otra app si necesitas cambiarlo"),
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -878,7 +879,7 @@ class ImageViewerActivity : Activity() {
             startActivity(intent)
         } catch (e: Throwable) {
             Toast.makeText(
-                this, "No se pudo abrir el editor de imágenes",
+                this, L.t("No se pudo abrir el editor de imágenes"),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -899,12 +900,12 @@ class ImageViewerActivity : Activity() {
         }
         try {
             startActivity(
-                Intent.createChooser(intent, "Poner de fondo con…")
+                Intent.createChooser(intent, L.t("Poner de fondo con…"))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             )
         } catch (e: Throwable) {
             Toast.makeText(
-                this, "No se pudo abrir el selector de fondo de pantalla",
+                this, L.t("No se pudo abrir el selector de fondo de pantalla"),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -927,44 +928,44 @@ class ImageViewerActivity : Activity() {
             val rotated = loaded.exifRotation == 90 || loaded.exifRotation == 270
             val w = if (rotated) loaded.originalHeight else loaded.originalWidth
             val h = if (rotated) loaded.originalWidth else loaded.originalHeight
-            message.append("Dimensiones: $w × $h px\n")
+            message.append(L.t("Dimensiones: {0} × {1} px\n", w, h))
         }
-        message.append("Tamaño: ${humanSize(item.sizeBytes)}\n")
-        message.append("Modificado: ${humanDate(item.modifiedMs)}")
+        message.append(L.t("Tamaño: {0}\n", humanSize(item.sizeBytes)))
+        message.append(L.t("Modificado: {0}", humanDate(item.modifiedMs)))
         loaded?.icoSizes?.let { sizes ->
             message.append(
-                "\nTamaños en el icono: " +
+                L.t("\nTamaños en el icono: ") +
                     sizes.joinToString(", ") { "${it.first}×${it.second}" }
             )
         }
-        loaded?.capturedAt?.let { message.append("\nCapturada: $it") }
-        loaded?.camera?.let { message.append("\nCámara: $it") }
+        loaded?.capturedAt?.let { message.append(L.t("\nCapturada: {0}", it)) }
+        loaded?.camera?.let { message.append(L.t("\nCámara: {0}", it)) }
         if (loaded?.latitude != null && loaded.longitude != null) {
             message.append(
-                "\nUbicación: " +
+                L.t("\nUbicación: ") +
                     String.format(Locale.US, "%.6f, %.6f",
                         loaded.latitude, loaded.longitude)
             )
         }
-        message.append("\n\nRuta: ${item.path}")
+        message.append(L.t("\n\nRuta: {0}", item.path))
         AlertDialog.Builder(this)
             .setTitle(item.name)
             .setMessage(message.toString())
-            .setPositiveButton("Cerrar", null)
-            .setNeutralButton("Compartir") { _, _ -> shareCurrent() }
+            .setPositiveButton(L.t("Cerrar"), null)
+            .setNeutralButton(L.t("Compartir")) { _, _ -> shareCurrent() }
             .show()
     }
 
     private fun confirmDelete() {
         val item = currentItem()
         AlertDialog.Builder(this)
-            .setTitle("¿Borrar esta imagen?")
+            .setTitle(L.t("¿Borrar esta imagen?"))
             .setMessage(
-                "«${item.name}» se moverá a la papelera de Pluma Files. " +
-                    "Desde ahí puedes restaurarla."
+                L.t("«{0}» se moverá a la papelera de Pluma Files. ", item.name) +
+                    L.t("Desde ahí puedes restaurarla.")
             )
-            .setNegativeButton("Cancelar", null)
-            .setPositiveButton("Borrar") { _, _ -> deleteCurrent() }
+            .setNegativeButton(L.t("Cancelar"), null)
+            .setPositiveButton(L.t("Borrar")) { _, _ -> deleteCurrent() }
             .show()
     }
 
@@ -983,7 +984,7 @@ class ImageViewerActivity : Activity() {
                 progress.visibility = View.GONE
                 if (result == null || result.records.isEmpty()) {
                     Toast.makeText(
-                        this, "No se pudo mover a la papelera",
+                        this, L.t("No se pudo mover a la papelera"),
                         Toast.LENGTH_LONG
                     ).show()
                     return@post
@@ -1013,7 +1014,7 @@ class ImageViewerActivity : Activity() {
                 paths.removeAt(index)
                 if (index < names.size) names.removeAt(index)
                 Toast.makeText(
-                    this, "«$name» en la papelera", Toast.LENGTH_SHORT
+                    this, L.t("«{0}» en la papelera", name), Toast.LENGTH_SHORT
                 ).show()
                 if (paths.isEmpty()) {
                     finish()
@@ -1032,16 +1033,16 @@ class ImageViewerActivity : Activity() {
         val builder = AlertDialog.Builder(this)
             .setTitle(item.name)
             .setMessage(
-                "Pluma Files no pudo mostrar esta imagen. Puede ser " +
-                    "un formato que este teléfono no decodifica o un " +
-                    "archivo dañado."
+                L.t("Pluma Files no pudo mostrar esta imagen. Puede ser ") +
+                    L.t("un formato que este teléfono no decodifica o un ") +
+                    L.t("archivo dañado.")
             )
-            .setPositiveButton("Abrir con otra app") { _, _ ->
+            .setPositiveButton(L.t("Abrir con otra app")) { _, _ ->
                 openFile(this, item)
             }
-            .setNegativeButton("Cerrar") { _, _ -> finish() }
+            .setNegativeButton(L.t("Cerrar")) { _, _ -> finish() }
         if (paths.size > 1) {
-            builder.setNeutralButton("Siguiente") { _, _ ->
+            builder.setNeutralButton(L.t("Siguiente")) { _, _ ->
                 show(if (index < paths.size - 1) index + 1 else index - 1)
             }
         }

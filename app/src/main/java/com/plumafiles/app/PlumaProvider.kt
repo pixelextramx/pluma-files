@@ -27,7 +27,7 @@ class PlumaProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode.contains("w") || mode.contains("+")) {
-            throw SecurityException("Pluma Files solo comparte en lectura")
+            throw SecurityException(L.t("Pluma Files solo comparte en lectura"))
         }
         val file = fileFor(uri)
         if (!file.isFile) throw FileNotFoundException(uri.toString())
@@ -55,20 +55,20 @@ class PlumaProvider : ContentProvider() {
     }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? =
-        throw UnsupportedOperationException("Solo lectura")
+        throw UnsupportedOperationException(L.t("Solo lectura"))
 
     override fun update(
         uri: Uri, values: ContentValues?, selection: String?,
         selectionArgs: Array<out String>?
-    ): Int = throw UnsupportedOperationException("Solo lectura")
+    ): Int = throw UnsupportedOperationException(L.t("Solo lectura"))
 
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int =
-        throw UnsupportedOperationException("Solo lectura")
+        throw UnsupportedOperationException(L.t("Solo lectura"))
 
     private fun fileFor(uri: Uri): File {
         val segments = uri.pathSegments
         if (segments.isEmpty() || segments[0] != "files") {
-            throw SecurityException("URI no válida")
+            throw SecurityException(L.t("URI no válida"))
         }
         val root = Environment.getExternalStorageDirectory()
             ?: File("/storage/emulated/0")
@@ -76,7 +76,7 @@ class PlumaProvider : ContentProvider() {
         val file = File(root, relative).canonicalFile
         val rootPath = root.canonicalFile.path
         if (file.path != rootPath && !file.path.startsWith(rootPath + "/")) {
-            throw SecurityException("Ruta fuera del almacenamiento interno")
+            throw SecurityException(L.t("Ruta fuera del almacenamiento interno"))
         }
         return file
     }

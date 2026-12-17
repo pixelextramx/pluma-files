@@ -388,7 +388,7 @@ fn full_hash(
 }
 
 /// Busca duplicados exactos bajo `root`. Solo informa; borrar es
-/// decisión de el usuario en la pantalla, siempre a la papelera.
+/// decisión de Kevin en la pantalla, siempre a la papelera.
 #[uniffi::export]
 pub fn find_duplicates(
     root: String,
@@ -757,7 +757,7 @@ pub fn space_map(
         read.filter_map(|item| item.ok().map(|e| e.path())).collect();
     // Carpetas primero: si un enlace duro vive suelto y también
     // dentro de una carpeta, el tamaño se atribuye a la carpeta
-    // (donde el usuario lo buscaría) y el suelto no lo duplica.
+    // (donde Kevin lo buscaría) y el suelto no lo duplica.
     children.sort_by_key(|child| {
         let is_dir = fs::symlink_metadata(child)
             .map(|m| m.is_dir() && !m.file_type().is_symlink())

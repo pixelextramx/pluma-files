@@ -14,7 +14,7 @@ object InlineSearchRules {
 
     /** En Inicio la casilla va marcada (no hay lista propia);
      *  en carpeta/categoría y demás, desmarcada: primero lo
-     *  que el usuario está viendo, como hasta v0.3.25. */
+     *  que Kevin está viendo, como hasta v0.3.25. */
     fun defaultEverywhere(isHome: Boolean): Boolean = isHome
 
     /** La casilla «Buscar en todo el teléfono» se ve al
@@ -43,7 +43,7 @@ object InlineSearchRules {
  * Escaneo perezoso (v0.3.32, punto 11 de la auditoría): el
  * índice Rust de todo el almacenamiento solo se construye
  * cuando algo lo necesita de verdad —búsqueda en todo el
- * teléfono, Recientes o Archivos grandes— o cuando el usuario
+ * teléfono, Recientes o Archivos grandes— o cuando Kevin
  * arrastra para actualizar. Entrar a Inicio, a una
  * categoría o a escuchar música ya no dispara el escaneo
  * completo: los conteos y las listas de categoría salen de

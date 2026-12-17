@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.os.StatFs
 import android.webkit.MimeTypeMap
 import android.widget.Toast
@@ -33,7 +34,7 @@ fun appVersionName(context: Context): String = try {
  * puntos 4+16 de la auditoría): cuando una pieza del diseño
  * falla y entra su respaldo, o cuando un fallo no previsto
  * cierra la app, queda anotado qué zona fue y qué error dio,
- * en un txt compartible desde la app. Así el usuario puede
+ * en un txt compartible desde la app. Así Kevin puede
  * mandarlo y la causa se corrige con datos, no a ciegas.
  * Solo guarda zona, tipo de error y primeras líneas de la
  * pila: las rutas que vengan en el mensaje se tapan.
@@ -50,19 +51,19 @@ fun formatPlumaDiagnostic(
     section: String, error: Throwable, version: String, whenText: String
 ): String {
     val frames = error.stackTrace.take(10).joinToString("\n") {
-        "  en ${it.className}.${it.methodName}(${it.fileName}:${it.lineNumber})"
+        L.t("  en {0}.{1}({2}:{3})", it.className, it.methodName, it.fileName, it.lineNumber)
     }
     val cause = error.cause?.takeIf { it !== error }?.let {
         "\nCausa: ${it.javaClass.simpleName}: " +
-            sanitizeDiagnosticText(it.message ?: "sin mensaje")
+            sanitizeDiagnosticText(it.message ?: L.t("sin mensaje"))
     } ?: ""
     return buildString {
-        appendLine("Pluma Files $version — diagnóstico")
-        appendLine("Cuándo: $whenText")
-        appendLine("Sección: $section")
+        appendLine(L.t("Pluma Files {0} — diagnóstico", version))
+        appendLine(L.t("Cuándo: {0}", whenText))
+        appendLine(L.t("Sección: {0}", section))
         appendLine(
-            "Error: ${error.javaClass.simpleName}: " +
-                sanitizeDiagnosticText(error.message ?: "sin mensaje") + cause
+            L.t("Error: {0}: ", error.javaClass.simpleName) +
+                sanitizeDiagnosticText(error.message ?: L.t("sin mensaje")) + cause
         )
         if (frames.isNotEmpty()) appendLine(frames)
         appendLine("---")
@@ -75,12 +76,47 @@ fun plumaDiagnosticFile(context: Context): File {
     return File(dir, "pluma-diagnostico.txt")
 }
 
+/** Nombre del txt de diagnóstico con fecha/hora (v1.0.7). */
+fun diagnosticFileName(whenText: String): String =
+    "pluma-diagnostico-" +
+        whenText.replace(Regex("[^0-9]"), "") + ".txt"
+
+/** Copia en «Pluma Files Diagnostics», en la raíz del
+ *  almacenamiento interno (v1.0.7, pedido de Kevin). La
+ *  carpeta se crea solo aquí, la primera vez que se genera
+ *  un diagnóstico; los siguientes se guardan ahí mismo, con
+ *  fecha/hora y sin sobrescribir. Si no se puede (permiso),
+ *  el diagnóstico interno y el compartir siguen igual. */
+fun saveDiagnosticCopy(entry: String, whenText: String) {
+    try {
+        @Suppress("DEPRECATION")
+        val root = Environment.getExternalStorageDirectory()
+            ?: return
+        val dir = File(root, "Pluma Files Diagnostics")
+        if (!dir.isDirectory) dir.mkdirs()
+        if (!dir.isDirectory) return
+        var out = File(dir, diagnosticFileName(whenText))
+        var n = 1
+        while (out.exists()) {
+            out = File(
+                dir,
+                diagnosticFileName(whenText)
+                    .removeSuffix(".txt") + " ($n).txt"
+            )
+            n++
+        }
+        out.writeText(entry)
+    } catch (e: Throwable) {
+        // La copia nunca estorba el diagnóstico principal.
+    }
+}
+
 /** Anota un fallo en el txt (acotado) y devuelve el archivo. */
 fun recordPlumaDiagnostic(
     context: Context, section: String, error: Throwable
 ): File? = try {
     val file = plumaDiagnosticFile(context)
-    val whenText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    val whenText = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         .format(Date())
     val entry = formatPlumaDiagnostic(
         section, error, appVersionName(context), whenText
@@ -89,24 +125,25 @@ fun recordPlumaDiagnostic(
     // Acotado: se conservan solo las últimas entradas.
     val kept = (previous + entry).takeLast(12000)
     file.writeText(kept)
+    saveDiagnosticCopy(entry, whenText)
     file
 } catch (e: Throwable) {
     null
 }
 
-/** Comparte el txt de diagnóstico con la app que el usuario elija. */
+/** Comparte el txt de diagnóstico con la app que Kevin elija. */
 fun sharePlumaDiagnostic(activity: Activity) {
     try {
         val file = plumaDiagnosticFile(activity)
         if (!file.isFile) {
             Toast.makeText(
-                activity, "Todavía no hay diagnóstico guardado",
+                activity, L.t("Todavía no hay diagnóstico guardado"),
                 Toast.LENGTH_SHORT
             ).show()
             return
         }
         // v0.3.30: como ARCHIVO adjunto, no como texto.
-        // el usuario reportó que solo llegaba el texto: con
+        // Kevin reportó que solo llegaba el texto: con
         // EXTRA_TEXT presente, WhatsApp y otros chats
         // prefieren el texto e ignoran el adjunto. Sin
         // EXTRA_TEXT, con ClipData y permiso de lectura
@@ -117,7 +154,7 @@ fun sharePlumaDiagnostic(activity: Activity) {
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(
                 Intent.EXTRA_SUBJECT,
-                "Diagnóstico de Pluma Files " +
+                L.t("Diagnóstico de Pluma Files ") +
                     appVersionName(activity)
             )
             putExtra(Intent.EXTRA_TITLE, file.name)
@@ -127,14 +164,14 @@ fun sharePlumaDiagnostic(activity: Activity) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val chooser = Intent.createChooser(
-            intent, "Compartir diagnóstico"
+            intent, L.t("Compartir diagnóstico")
         ).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         activity.startActivity(chooser)
     } catch (e: Throwable) {
         Toast.makeText(
-            activity, "No se pudo compartir el diagnóstico",
+            activity, L.t("No se pudo compartir el diagnóstico"),
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -150,7 +187,7 @@ fun sharePlumaDiagnostic(activity: Activity) {
  * abrirse; si no, se deduce de la pila del error.
  */
 object PlumaDiagnostics {
-    @Volatile var zone: String = "Arranque"
+    @Volatile var zone: String = L.t("Arranque")
         private set
     private var installed = false
 
@@ -161,14 +198,15 @@ object PlumaDiagnostics {
         for (f in error.stackTrace) {
             val c = f.className.substringAfterLast('.')
             val z = when {
-                c.startsWith("MainActivity") -> "Explorador"
-                c.startsWith("Music") -> "Música"
-                c.startsWith("PlayerActivity") -> "Video"
-                c.startsWith("ImageViewer") -> "Visor de imágenes"
-                c.startsWith("ImageEditor") -> "Editor de imágenes"
-                c.startsWith("Office") -> "Lector Office"
+                c.startsWith("MainActivity") -> L.t("Explorador")
+                c.startsWith("Music") -> L.t("Música")
+                c.startsWith("PlayerActivity") -> L.t("Video")
+                c.startsWith("ImageViewer") -> L.t("Visor de imágenes")
+                c.startsWith("ImageEditor") -> L.t("Editor de imágenes")
+                c.startsWith("Office") -> L.t("Lector Office")
                 c.startsWith("TextReader") || c.startsWith("PdfReader") ->
-                    "Lector"
+                    L.t("Lector")
+                c.startsWith("EpubReader") -> L.t("Lector EPUB")
                 else -> null
             }
             if (z != null) return z
@@ -234,14 +272,14 @@ object PlumaDiagnostics {
 
 /**
  * Medición de arranque y escaneo (v0.3.32, punto 12 de la
- * auditoría): tiempos reales del teléfono de el usuario en el
+ * auditoría): tiempos reales del teléfono de Kevin en el
  * mismo txt compartible del diagnóstico, sin rutas ni
  * datos personales. Una entrada por proceso: arranque en
  * frío hasta el primer pintado de Inicio y, cuando el
  * índice se construye por primera vez, cuánto tardó,
  * cuántos elementos trae y la memoria heap en ese
  * momento. No marca aviso pendiente: compartirlo es
- * decisión de el usuario desde Ajustes y respaldo.
+ * decisión de Kevin desde Ajustes y respaldo.
  */
 fun formatPlumaPerf(
     version: String, coldStartMs: Long?, scanMs: Long?,
@@ -250,19 +288,19 @@ fun formatPlumaPerf(
     // Cifras legibles para compartir (v0.3.34, punto 12):
     // miles con separador y segundos junto a los ms cuando
     // pasan de un segundo. Sin rutas ni datos personales.
-    val miles = NumberFormat.getIntegerInstance(Locale("es", "MX"))
+    val miles = NumberFormat.getIntegerInstance(L.locale())
     fun tiempo(ms: Long): String = if (ms >= 1000)
         "${miles.format(ms)} ms (${String.format(Locale.US, "%.1f", ms / 1000.0)} s)"
     else "$ms ms"
-    appendLine("Pluma Files $version — rendimiento")
+    appendLine(L.t("Pluma Files {0} — rendimiento", version))
     if (coldStartMs != null)
-        appendLine("Arranque en frío hasta Inicio: ${tiempo(coldStartMs)}")
+        appendLine(L.t("Arranque en frío hasta Inicio: {0}", tiempo(coldStartMs)))
     if (scanMs != null && indexItems != null)
         appendLine(
-            "Escaneo del índice: ${tiempo(scanMs)} · " +
-                "${miles.format(indexItems)} elementos"
+            L.t("Escaneo del índice: {0} · ", tiempo(scanMs)) +
+                L.t("{0} elementos", miles.format(indexItems))
         )
-    appendLine("Memoria heap: $heapUsedMb de $heapMaxMb MB")
+    appendLine(L.t("Memoria heap: {0} de {1} MB", heapUsedMb, heapMaxMb))
     appendLine("---")
 }
 
@@ -390,7 +428,7 @@ fun totalBytesOf(paths: List<String>, cap: Int = 200_000): Pair<Long, Boolean> {
  * solo el cacheDir propio de la app, solo entradas de
  * primer nivel con más de un día, y nunca la caché de
  * portadas vigente (`album-covers`, que se poda sola por
- * tamaño). Nada fuera de cacheDir: los archivos de el usuario
+ * tamaño). Nada fuera de cacheDir: los archivos de Kevin
  * no se tocan. Regla pura probada en JVM.
  */
 object TempSweepRules {
@@ -426,6 +464,7 @@ fun sweepOrphanTemps(cacheDir: File, nowMs: Long): Int {
 class PlumaApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        L.init(this)
         PlumaPerf.noteAppStart()
         PlumaDiagnostics.install(this)
         Thread {
@@ -450,6 +489,9 @@ data class Item(
 fun mimeOf(name: String): String {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
     if (ext.isEmpty()) return "application/octet-stream"
+    // EPUB (v1.0.6): fijo, sin depender de MimeTypeMap, para
+    // que «Abrir con otra app» y compartir lo anuncien bien.
+    if (ext == "epub") return "application/epub+zip"
     return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
         ?: when (ext) {
             "flac" -> "audio/flac"
@@ -493,7 +535,7 @@ object RustSafe {
     fun formatCount(v: UInt): String = formatCount(count(v))
     fun formatCount(v: ULong): String = formatCount(count(v))
     fun formatCount(v: Long): String =
-        NumberFormat.getInstance(Locale("es", "MX")).format(v)
+        NumberFormat.getInstance(L.locale()).format(v)
 }
 
 /**
@@ -508,25 +550,27 @@ object RustSafe {
 fun a11yLabelFor(label: String): String {
     val clean = label.trim()
     return when (clean) {
-        "←" -> "Volver"
-        "✕", "×" -> "Cerrar"
-        "▦" -> "Ver en cuadrícula"
-        "☰" -> "Ver en lista"
-        "⇅" -> "Ordenar"
-        "＋", "+" -> "Crear carpeta"
-        "↻" -> "Actualizar"
-        "⋮" -> "Más opciones"
-        "▶", "▶️" -> "Reproducir"
-        "↑" -> "Coincidencia anterior"
-        "↓" -> "Coincidencia siguiente"
-        "A−", "A-" -> "Letra más pequeña"
-        "A+" -> "Letra más grande"
-        "⬤" -> "Color"
-        "✓" -> "Aplicar"
-        else -> clean.lines().lastOrNull { it.any { c -> c.isLetter() } }
-            ?.replace(Regex("^[\\p{So}\\p{Sk}️\\s,]+"), "")
-            ?.trim()
-            ?.ifEmpty { clean } ?: clean
+        "←" -> L.t("Volver")
+        "✕", "×" -> L.t("Cerrar")
+        "▦" -> L.t("Ver en cuadrícula")
+        "☰" -> L.t("Ver en lista")
+        "⇅" -> L.t("Ordenar")
+        "＋", "+" -> L.t("Crear carpeta")
+        "↻" -> L.t("Actualizar")
+        "⋮" -> L.t("Más opciones")
+        "▶", "▶️" -> L.t("Reproducir")
+        "↑" -> L.t("Coincidencia anterior")
+        "↓" -> L.t("Coincidencia siguiente")
+        "A−", "A-" -> L.t("Letra más pequeña")
+        "A+" -> L.t("Letra más grande")
+        "⬤" -> L.t("Color")
+        "✓" -> L.t("Aplicar")
+        else -> L.t(
+            clean.lines().lastOrNull { it.any { c -> c.isLetter() } }
+                ?.replace(Regex("^[\\p{So}\\p{Sk}️\\s,]+"), "")
+                ?.trim()
+                ?.ifEmpty { clean } ?: clean
+        )
     }
 }
 
@@ -544,7 +588,7 @@ fun humanSize(bytes: Long): String {
 
 fun humanDate(ms: Long): String {
     if (ms <= 0) return "—"
-    return SimpleDateFormat("d MMM yyyy · HH:mm", Locale("es", "MX")).format(Date(ms))
+    return SimpleDateFormat("d MMM yyyy · HH:mm", L.locale()).format(Date(ms))
 }
 
 /**
@@ -557,25 +601,25 @@ fun humanDate(ms: Long): String {
 fun relativeTime(ms: Long, nowMs: Long = System.currentTimeMillis()): String? {
     if (ms <= 0) return null
     val diff = nowMs - ms
-    if (diff < 60_000) return "recién"
+    if (diff < 60_000) return L.t("recién")
     val minutes = diff / 60_000
-    if (minutes < 60) return "hace $minutes min"
+    if (minutes < 60) return L.t("hace {0} min", minutes)
     val hours = minutes / 60
-    if (hours < 24) return if (hours == 1L) "hace 1 hora" else "hace $hours horas"
+    if (hours < 24) return if (hours == 1L) L.t("hace 1 hora") else L.t("hace {0} horas", hours)
     val zone = java.time.ZoneId.systemDefault()
     val day = java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
     val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
     val calendarDays = java.time.temporal.ChronoUnit.DAYS.between(day, today)
-    if (calendarDays == 1L) return "ayer"
+    if (calendarDays == 1L) return L.t("ayer")
     val days = maxOf(hours / 24, calendarDays)
-    if (days in 2..6) return "hace $days días"
+    if (days in 2..6) return L.t("hace {0} días", days)
     // es-MX abrevia con punto («8 dic. 2026»): se quita, como Files.
-    return SimpleDateFormat("d MMM yyyy", Locale("es", "MX"))
+    return SimpleDateFormat("d MMM yyyy", L.locale())
         .format(Date(ms)).replace(". ", " ")
 }
 
 /** Icono dibujado y color de fondo según el tipo, para lista
- *  y cuadrícula (v0.3.16: sin emoticones, pedido de el usuario). */
+ *  y cuadrícula (v0.3.16: sin emoticones, pedido de Kevin). */
 fun iconFor(item: Item): Pair<PromoIcon, Int> {
     if (item.isDir) return PromoIcon.FOLDER to 0xFFF6C453.toInt()
     // Por extensión primero: no depende de MimeTypeMap.
@@ -603,7 +647,7 @@ fun iconFor(item: Item): Pair<PromoIcon, Int> {
 /**
  * Entrega de listas grandes entre pantallas SIN pasarlas por el
  * Intent: el límite Binder es ~1 MiB y la categoría Imágenes de
- * el usuario trae 30,457 fotos (rutas+nombres ≈ 4.5-5.7 MiB en
+ * Kevin trae 30,457 fotos (rutas+nombres ≈ 4.5-5.7 MiB en
  * parcel), lo que cerraba Pluma con TransactionTooLargeException
  * al abrir el visor en v0.2.8. La lista viaja en memoria del
  * mismo proceso; el Intent solo lleva el índice.
@@ -620,7 +664,7 @@ object ListHandoff {
 
 
 /**
- * Ancla de scroll por ruta (v0.3.2): el usuario perdía su lugar en la
+ * Ancla de scroll por ruta (v0.3.2): Kevin perdía su lugar en la
  * lista al seleccionar varios archivos o al volver de visualizar
  * uno, porque cada render() reconstruye la pantalla y la lista
  * nueva nacía en el primer archivo. El ancla guarda el archivo
@@ -651,6 +695,13 @@ fun makeScrollAnchor(
     )
 }
 
+/** Índice seguro para restaurar selección (v1.0.7): null si la
+ *  lista ya quedó vacía cuando el post de restoreAnchor corre
+ *  (diagnóstico de Kevin: getItemId(0) sobre lista vacía), y
+ *  acotado si el ancla quedó fuera de rango. */
+fun safeRestoreIndex(index: Int, count: Int): Int? =
+    if (count <= 0) null else index.coerceIn(0, count - 1)
+
 /** Índice donde restaurar [anchor] dentro de [newPaths]. */
 fun resolveAnchorIndex(anchor: ScrollAnchor, newPaths: List<String>): Int {
     if (newPaths.isEmpty()) return 0
@@ -675,7 +726,7 @@ fun resolveAnchorIndex(anchor: ScrollAnchor, newPaths: List<String>): Int {
 
 /**
  * Archivo al que debe volver la lista al regresar de otra
- * pantalla (v0.3.2): si en el visor el usuario avanzó a otra foto (o
+ * pantalla (v0.3.2): si en el visor Kevin avanzó a otra foto (o
  * en el reproductor a otro video/canción, o guardó una copia en
  * el editor), al volver la lista queda en ese archivo. Viaja en
  * memoria, como ListHandoff; MainActivity lo consume al
@@ -691,14 +742,14 @@ object ReturnAnchor {
 /** ¿Ya se reprodujo música en este proceso? (v0.3.18,
  *  punto 15): Inicio consulta esta bandera ligera antes de
  *  tocar MusicEngine, así abrir la app no carga las clases
- *  de ExoPlayer hasta que el usuario reproduce algo. */
+ *  de ExoPlayer hasta que Kevin reproduce algo. */
 object MusicSession {
     @Volatile var started: Boolean = false
 }
 
 /**
  * Respaldo exportable (v0.3.18, punto 5): favoritos y ajustes
- * en un JSON chico que el usuario guarda donde quiera y restaura
+ * en un JSON chico que Kevin guarda donde quiera y restaura
  * al cambiar de teléfono o reinstalar. Escritura y lectura
  * propias, sin librerías: el formato es fijo y se valida con
  * marca de app; un archivo que no sea respaldo de Pluma se
@@ -721,7 +772,10 @@ data class PlumaBackup(
     val eqSettings: EqSettings = EqSettings(),
     val eqCustom: EqSettings? = null,
     // Crossfade (v0.3.28): segundos, 0 apagado.
-    val crossfadeSeconds: Int = CrossfadeRules.DEFAULT_SECONDS
+    val crossfadeSeconds: Int = CrossfadeRules.DEFAULT_SECONDS,
+    // Etiquetas de colores (v1.0.6): ruta -> color. Los
+    // respaldos viejos no las traen y entran sin etiquetas.
+    val tags: Map<String, String> = emptyMap()
 )
 
 private fun jsonEscape(text: String): String = buildString {
@@ -767,7 +821,16 @@ fun buildPlumaBackupJson(b: PlumaBackup, version: String): String =
         }
         append("  \"favorites\": [")
         append(b.favorites.joinToString(", ") { "\"${jsonEscape(it)}\"" })
-        appendLine("]")
+        appendLine("],")
+        append("  \"tags\": {")
+        append(
+            TagRules.sanitize(b.tags).entries
+                .sortedBy { it.key }
+                .joinToString(", ") {
+                    "\"${jsonEscape(it.key)}\": \"${jsonEscape(it.value)}\""
+                }
+        )
+        appendLine("}")
         appendLine("}")
     }
 
@@ -841,6 +904,66 @@ fun parsePlumaBackupJson(text: String): PlumaBackup? {
             i++
         }
     }
+    // Etiquetas (v1.0.6), opcionales: respaldo viejo entra
+    // sin etiquetas; color desconocido o ruta rara se
+    // descarta sin rechazar todo el respaldo.
+    val tags = mutableMapOf<String, String>()
+    val tagsStart = text.indexOf("\"tags\"")
+    if (tagsStart >= 0) {
+        val openBrace = text.indexOf('{', tagsStart)
+        val closeBrace = if (openBrace >= 0)
+            text.indexOf('}', openBrace) else -1
+        if (openBrace >= 0 && closeBrace > openBrace) {
+            var j = openBrace + 1
+            fun jsonStringAt(from: Int): Pair<String, Int>? {
+                if (from >= closeBrace || text[from] != '"') return null
+                val sb = StringBuilder()
+                var k = from + 1
+                while (k < closeBrace) {
+                    val ch = text[k]
+                    if (ch == '\\' && k + 1 < closeBrace) {
+                        when (val esc = text[k + 1]) {
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                val hex = text.substring(
+                                    k + 2, minOf(k + 6, closeBrace)
+                                )
+                                hex.toIntOrNull(16)
+                                    ?.let { sb.append(it.toChar()) }
+                                k += 4
+                            }
+                            else -> sb.append(esc)
+                        }
+                        k += 2
+                    } else if (ch == '"') {
+                        return sb.toString() to (k + 1)
+                    } else {
+                        sb.append(ch)
+                        k++
+                    }
+                }
+                return null
+            }
+            while (j < closeBrace && tags.size <= 100_000) {
+                if (text[j] == '"') {
+                    val key = jsonStringAt(j) ?: break
+                    var m = key.second
+                    while (m < closeBrace &&
+                        (text[m] == ' ' || text[m] == ':')) m++
+                    val value = jsonStringAt(m) ?: break
+                    if (key.first.isNotEmpty() &&
+                        key.first.length < 4096 &&
+                        TagRules.isValid(value.first)
+                    ) tags[key.first] = value.first
+                    j = value.second
+                } else {
+                    j++
+                }
+            }
+        }
+    }
     return PlumaBackup(
         favorites = favorites.distinct(),
         theme = theme,
@@ -861,7 +984,8 @@ fun parsePlumaBackupJson(text: String): PlumaBackup? {
         crossfadeSeconds = CrossfadeRules.sanitize(
             intField("crossfadeSeconds", 0..10)
                 ?: CrossfadeRules.DEFAULT_SECONDS
-        )
+        ),
+        tags = tags
     )
 }
 
@@ -934,12 +1058,17 @@ val OLD_OFFICE_EXTS = setOf("doc", "xls", "ppt")
 fun isOfficeFile(item: Item): Boolean =
     !item.isDir && item.extension in OFFICE_EXTS
 
+/** Libro EPUB que abre el lector interno (v1.0.6). Ya
+ *  contaba en Documentos (DOC_EXTS y el MIME de Catalog). */
+fun isEpubFile(item: Item): Boolean =
+    !item.isDir && item.extension == "epub"
+
 /** Nombre legible del tipo Office para subtítulos y avisos. */
 fun officeKindLabel(ext: String): String = when (ext.lowercase(Locale.US)) {
-    "docx" -> "Documento Word"
-    "xlsx" -> "Libro de Excel"
-    "pptx" -> "Presentación PowerPoint"
-    else -> "Documento Office"
+    "docx" -> L.t("Documento Word")
+    "xlsx" -> L.t("Libro de Excel")
+    "pptx" -> L.t("Presentación PowerPoint")
+    else -> L.t("Documento Office")
 }
 
 fun isTextFile(item: Item): Boolean =
@@ -956,13 +1085,13 @@ fun openFile(activity: Activity, item: Item) {
     }
     try {
         activity.startActivity(
-            Intent.createChooser(intent, "Abrir con…")
+            Intent.createChooser(intent, L.t("Abrir con…"))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         )
     } catch (e: Exception) {
         Toast.makeText(
             activity,
-            "No hay una app para abrir este tipo de archivo",
+            L.t("No hay una app para abrir este tipo de archivo"),
             Toast.LENGTH_LONG
         ).show()
     }
@@ -978,7 +1107,7 @@ fun shareFiles(activity: Activity, items: List<Item>) {
     if (files.isEmpty()) {
         Toast.makeText(
             activity,
-            "Las carpetas no se pueden compartir; selecciona archivos",
+            L.t("Las carpetas no se pueden compartir; selecciona archivos"),
             Toast.LENGTH_LONG
         ).show()
         return
@@ -986,7 +1115,7 @@ fun shareFiles(activity: Activity, items: List<Item>) {
     if (files.size < items.size) {
         Toast.makeText(
             activity,
-            "Se comparten solo los archivos (${files.size}); las carpetas quedaron fuera",
+            L.t("Se comparten solo los archivos ({0}); las carpetas quedaron fuera", files.size),
             Toast.LENGTH_LONG
         ).show()
     }
@@ -1014,15 +1143,15 @@ fun shareFiles(activity: Activity, items: List<Item>) {
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     // ClipData con todas las URIs: así el permiso de lectura llega
     // a la app destino también en SEND_MULTIPLE.
-    val clip = ClipData.newUri(activity.contentResolver, "Archivos", uris[0])
+    val clip = ClipData.newUri(activity.contentResolver, L.t("Archivos"), uris[0])
     uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
     intent.clipData = clip
     try {
         activity.startActivity(
-            Intent.createChooser(intent, "Compartir con…")
+            Intent.createChooser(intent, L.t("Compartir con…"))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         )
     } catch (e: Exception) {
-        Toast.makeText(activity, "No se pudo abrir el menú de compartir", Toast.LENGTH_LONG).show()
+        Toast.makeText(activity, L.t("No se pudo abrir el menú de compartir"), Toast.LENGTH_LONG).show()
     }
 }

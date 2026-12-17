@@ -34,7 +34,7 @@ import android.widget.TextView
 /**
  * Recuadro de búsqueda en línea (v0.3.26): se escribe
  * directo aquí, sin diálogo aparte, y los resultados
- * salen debajo en la misma pantalla mientras el usuario
+ * salen debajo en la misma pantalla mientras Kevin
  * escribe. Debajo va la casilla «Buscar en todo el
  * teléfono» (visible al enfocar o con texto; marcada en
  * Inicio, desmarcada en el resto, como hoy) y la X
@@ -71,14 +71,14 @@ internal fun MainActivity.searchBox(screen: Screen): View {
             View.IMPORTANT_FOR_ACCESSIBILITY_NO
     })
     val input = EditText(this).apply {
-        hint = "Buscar archivos…"
+        hint = L.t("Buscar archivos…")
         setSingleLine(true)
         textSize = 15.5f
         setTextColor(pal.text)
         setHintTextColor(pal.muted)
         background = null
         imeOptions = EditorInfo.IME_ACTION_SEARCH
-        contentDescription = "Buscar archivos"
+        contentDescription = L.t("Buscar archivos")
         layoutParams = LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
         )
@@ -87,7 +87,7 @@ internal fun MainActivity.searchBox(screen: Screen): View {
     }
     box.addView(input)
     val clearButton = FrameLayout(this).apply {
-        contentDescription = "Limpiar búsqueda"
+        contentDescription = L.t("Limpiar búsqueda")
         isClickable = true
         layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         visibility = if (inlineQuery.isNotEmpty() || inlineFocused)
@@ -104,7 +104,7 @@ internal fun MainActivity.searchBox(screen: Screen): View {
     container.addView(box)
 
     val everywhere = CheckBox(this).apply {
-        text = "Buscar en todo el teléfono"
+        text = L.t("Buscar en todo el teléfono")
         textSize = 14f
         setTextColor(pal.text)
         buttonTintList = android.content.res.ColorStateList
@@ -172,7 +172,7 @@ internal fun MainActivity.searchBox(screen: Screen): View {
     if (inlineFocused) {
         // render() reconstruye la pantalla al salir los
         // resultados: el foco y el teclado se quedan donde
-        // el usuario está escribiendo.
+        // Kevin está escribiendo.
         input.post {
             input.requestFocus()
             input.setSelection(input.text.length)
@@ -275,7 +275,7 @@ internal fun MainActivity.runInlineSearch() {
                         else View.GONE
                 }
                 subtitleView?.text =
-                    "${found.size} resultado(s)"
+                    L.t("{0} resultado(s)", found.size)
             } else {
                 swapInlineBody(screen)
             }
@@ -287,7 +287,7 @@ internal fun MainActivity.runInlineSearch() {
  *  intercambiando solo el hueco bajo el recuadro
  *  (v0.3.30): el campo de búsqueda no se reconstruye,
  *  así foco, cursor y teclado se quedan abiertos
- *  mientras el usuario escribe. Sin hueco o en otra
+ *  mientras Kevin escribe. Sin hueco o en otra
  *  pantalla, render() completo como siempre. */
 internal fun MainActivity.swapInlineBody(screen: Screen) {
     val slot = inlineBodySlot
@@ -315,9 +315,9 @@ internal fun MainActivity.swapInlineBody(screen: Screen) {
 
 internal fun MainActivity.inlineEmptyText(query: String): String =
     if (inlineEverywhere && scanCache == null && scanning) {
-        "Escaneando tu almacenamiento por primera vez…"
+        L.t("Escaneando tu almacenamiento por primera vez…")
     } else {
-        "Sin resultados para «$query»"
+        L.t("Sin resultados para «{0}»", query)
     }
 
 /** Resultados en vivo bajo el recuadro (v0.3.26): misma
@@ -382,8 +382,67 @@ internal fun MainActivity.inlineResultsBody(screen: Screen): View {
     currentStatusView = status
     currentListKey = screenListKey(screen) + "|inline-search"
     currentListIsAlbums = false
-    subtitleView?.text = "${inlineResults.size} resultado(s)"
+    subtitleView?.text = L.t("{0} resultado(s)", inlineResults.size)
     return frame
 }
 
 
+
+/**
+ * Índice en disco (v1.1.3): cableado de pantalla en la
+ * zona de búsqueda, no en MainActivity (regla de la
+ * auditoría v1.1.2). La lógica pura vive en
+ * SearchIndex.kt.
+ */
+internal fun MainActivity.indexFile(): java.io.File =
+    java.io.File(filesDir, "search-index.bin.gz")
+
+/** v1.1.3: si hay índice en disco vigente, se pinta
+ *  al instante y el escaneo real corre detrás para
+ *  reconciliar; si no hay, escaneo como siempre. */
+internal fun MainActivity.loadDiskIndexThenScan() {
+    scanning = true
+    bg.execute {
+        val disk = SearchIndex.load(
+            indexFile(), rootPath, System.currentTimeMillis()
+        )
+        runOnUiThread {
+            scanning = false
+            if (disk != null && scanCache == null) {
+                scanCache = disk
+                onIndexReady(disk)
+            }
+            startScan()
+        }
+    }
+}
+/** Índice listo (escaneo real o disco, v1.1.3):
+ *  conteos y reconciliación en su sitio. */
+internal fun MainActivity.onIndexReady(result: List<Item>) {
+    if (result.isNotEmpty()) {
+        // El escaneo es la verdad que coincide con las
+        // listas; se guarda para el próximo arranque en frío.
+        val counts = categories.associate { it.title to scanCount(it, result) }
+        mediaCounts = counts
+        persistCounts(counts)
+    }
+    val top = stack.last()
+    if (picker == null && compressPicker == null &&
+        top.kind in setOf(Kind.CATEGORY, Kind.RECENT, Kind.LARGE) &&
+        itemsScreen == top && result.isNotEmpty() &&
+        currentAdapter != null
+    ) {
+        // La ventana ya se ve (MediaStore o escaneo
+        // anterior): el escaneo solo reconcilia en su
+        // sitio, sin perder scroll ni selección (v0.2.2).
+        reconcileVisible(top, result)
+    } else if (inlineEverywhere &&
+        inlineQuery.isNotEmpty() &&
+        inlineSearchScreen == top
+    ) {
+        // La búsqueda global esperaba el índice:
+        // ahora sí busca, sin reconstruir el
+        // recuadro ni cerrar el teclado.
+        runInlineSearch()
+    } else if (top.kind != Kind.FOLDER && picker == null) render()
+}

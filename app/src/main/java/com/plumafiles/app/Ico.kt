@@ -10,7 +10,7 @@ import java.io.File
  * cada entrada puede ser un PNG completo (típico en 256×256) o
  * un BMP/DIB clásico (con su máscara AND de transparencia).
  * Pluma muestra el tamaño más grande que traiga el archivo.
- * El SVG no se toca: el usuario pidió solo ICO.
+ * El SVG no se toca: Kevin pidió solo ICO.
  */
 
 sealed class IcoImage {

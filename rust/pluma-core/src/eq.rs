@@ -13,7 +13,7 @@
 //! el pico: solo interviene ante picos que saturarían, sin
 //! compresión multibanda (v0.3.39: la de v0.3.28–0.3.38
 //! aplanaba dinámica, cuerpo y separación, como reportó
-//! el usuario y confirmó el análisis que aprobó).
+//! Kevin y confirmó el análisis que aprobó).
 //!
 //! El puente con Kotlin es JNI directo con argumentos
 //! primitivos y la dirección del ByteBuffer directo de
@@ -23,7 +23,7 @@
 use std::f32::consts::PI;
 
 /// Frecuencias de las 10 bandas, como el ecualizador de
-/// referencia que usa el usuario.
+/// referencia que usa Kevin.
 pub const BAND_FREQS: [f32; 10] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
@@ -467,13 +467,13 @@ impl EqEngine {
     }
 
     /// Limitador de picos con lookahead (v0.3.39),
-    /// corrección de fondo aprobada por el usuario tras el
+    /// corrección de fondo aprobada por Kevin tras el
     /// análisis externo que trajo: fuera la compresión
     /// multibanda Linkwitz-Riley de v0.3.28–0.3.38, donde
     /// la energía de los medios decidía la ganancia de
     /// graves/agudos y la música masterizada perdía
     /// dinámica, cuerpo y separación («se aplana todo»,
-    /// el usuario en v0.3.37/v0.3.38).
+    /// Kevin en v0.3.37/v0.3.38).
     ///
     /// Ahora una sola ganancia enlazada estéreo, calculada
     /// mirando ~1.5 ms hacia adelante: la señal se retrasa
@@ -1046,7 +1046,7 @@ mod tests {
 
     #[test]
     fn balance_extremo_silencia_el_otro_canal() {
-        // Caso real de el usuario (v0.3.27): canales idénticos,
+        // Caso real de Kevin (v0.3.27): canales idénticos,
         // balance a tope debe dejar un solo audífono, con
         // cualquier ancho estéreo y con limitador puesto.
         for width in [0.0f32, 100.0, 200.0] {
@@ -1085,7 +1085,7 @@ mod tests {
 
     #[test]
     fn preamp_se_nota_en_rms_con_y_sin_limitador() {
-        // «Preamp y apenas se nota» (el usuario, v0.3.27): la
+        // «Preamp y apenas se nota» (Kevin, v0.3.27): la
         // ganancia debe medirse en RMS, no solo en papel.
         let rms_at = |preamp_db: f32, limiter: bool, amp: f32| -> f32 {
             let mut params = EqParams::default();
@@ -1124,7 +1124,7 @@ mod tests {
 
     #[test]
     fn graves_y_agudos_no_bajan_el_volumen_general() {
-        // Caso real de el usuario (v0.3.28): al subir graves se
+        // Caso real de Kevin (v0.3.28): al subir graves se
         // oía bajar el volumen. Música sintética caliente,
         // con graves, medios y agudos, y limitador puesto
         // como en la app: reforzar no debe bajar el RMS
@@ -1179,7 +1179,7 @@ mod tests {
             goertzel_rms(&bass_out, 55.0),
             goertzel_rms(&base, 55.0)
         );
-        // Lo que el usuario oye como «baja el volumen» es el
+        // Lo que Kevin oye como «baja el volumen» es el
         // limitador agachando los medios cuando los graves
         // empujan los picos: la voz (440 Hz) no debe caer.
         // v0.3.39, física honesta: graves al 100% es
@@ -1235,7 +1235,7 @@ mod tests {
 
     #[test]
     fn limitador_en_plano_no_baja_el_volumen() {
-        // v0.3.35: el usuario oía las canciones más bajas. Con
+        // v0.3.35: Kevin oía las canciones más bajas. Con
         // el EQ en plano y el limitador puesto (como en
         // la app), una señal caliente no debe perder
         // volumen frente al bypass: el limitador solo
@@ -1271,7 +1271,7 @@ mod tests {
 
     #[test]
     fn graves_reforzados_no_saturan() {
-        // v0.3.37: el usuario oía los bajos saturados con el EQ
+        // v0.3.37: Kevin oía los bajos saturados con el EQ
         // activado, aun con graves en 0 (preajuste con
         // bandas bajas reforzadas + preamp en 0 + techos
         // 0.99). Señal caliente con graves tipo Graves+:
@@ -1340,7 +1340,7 @@ mod tests {
 
     #[test]
     fn todos_los_preajustes_no_saturan() {
-        // v0.3.37: el usuario pidió revisar TODOS los
+        // v0.3.37: Kevin pidió revisar TODOS los
         // preajustes (Rock saturaba graves aun con el
         // tono en 0). Espejo exacto de EQ_PRESETS en
         // EqModel.kt; si cambian allá, cambiar aquí.
@@ -1420,7 +1420,7 @@ mod tests {
 
     #[test]
     fn preajustes_no_aplanan_la_dinamica() {
-        // v0.3.38: el usuario oía que al activar el EQ con
+        // v0.3.38: Kevin oía que al activar el EQ con
         // preajustes se aplanaba todo. Señal caliente con
         // envolvente musical (golpes y valles, 1.5 Hz):
         // cada preajuste debe conservar la dinámica
@@ -1500,7 +1500,7 @@ mod tests {
             // ganancia solo ante picos; la dinámica de
             // envolvente baja algo por física (Rock medido
             // 0.73) pero el tono no se deforma por bandas,
-            // que era lo que el usuario oía plano. Piso 70%
+            // que era lo que Kevin oía plano. Piso 70%
             // para todos, 60% en extremos de graves.
             let (min_dyn, min_crest) = match name {
                 "Electrónica" | "Hip hop" | "Graves+" => (0.60, 0.55),
@@ -1523,7 +1523,7 @@ mod tests {
 
     #[test]
     fn barra_graves_y_agudos_refuerza_sin_aplanar() {
-        // v0.3.38: el usuario oía que la barra de Graves no
+        // v0.3.38: Kevin oía que la barra de Graves no
         // aumentaba los bajos, los aplanaba. Subir
         // Graves/Agudos 0→50→100% debe aumentar la
         // energía de su banda de forma clara y progresiva,
@@ -1627,7 +1627,7 @@ mod tests {
     }
     #[test]
     fn preajuste_cambia_el_espectro_y_aplica_en_vivo() {
-        // v0.3.39: el usuario reportó en v0.3.38 que el EQ se
+        // v0.3.39: Kevin reportó en v0.3.38 que el EQ se
         // activaba pero no se escuchaba el efecto. Rock y
         // Graves+ deben cambiar el espectro frente a plano
         // de forma clara, y cambiar de preajuste / encender

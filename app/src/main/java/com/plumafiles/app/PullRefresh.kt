@@ -19,7 +19,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Pull-to-refresh propio (v0.3.26), pedido por el usuario para
+ * Pull-to-refresh propio (v0.3.26), pedido por Kevin para
  * eliminar el botón de refrescar: arrastrar hacia abajo
  * estando arriba del todo actualiza conteos/lista/escaneo
  * según la pantalla. Sin librerías, con las vistas de
@@ -74,7 +74,7 @@ class PullRefreshLayout(
 
     private val spinner = PullSpinnerView(context, pal)
     private val label = TextView(context).apply {
-        text = "Arrastra para actualizar"
+        text = L.t("Arrastra para actualizar")
         textSize = 13f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(pal.accent)
@@ -99,7 +99,7 @@ class PullRefreshLayout(
         // El indicador va detrás del contenido: al jalar, el
         // contenido baja y lo descubre.
         addView(indicator)
-        contentDescription = "Actualizar"
+        contentDescription = L.t("Actualizar")
     }
 
     private fun dp(v: Int) = (v * density).toInt()
@@ -184,9 +184,9 @@ class PullRefreshLayout(
         indicator.translationY = (value - dp(56)).coerceAtLeast(0f) * 0.35f
         spinner.progress = progress
         label.text = when {
-            refreshing -> "Actualizando…"
-            progress >= 1f -> "Suelta para actualizar"
-            else -> "Arrastra para actualizar"
+            refreshing -> L.t("Actualizando…")
+            progress >= 1f -> L.t("Suelta para actualizar")
+            else -> L.t("Arrastra para actualizar")
         }
     }
 
@@ -211,8 +211,8 @@ class PullRefreshLayout(
         if (refreshing) return
         refreshing = true
         spinner.spinning = true
-        label.text = "Actualizando…"
-        announceForAccessibility("Actualizando")
+        label.text = L.t("Actualizando…")
+        announceForAccessibility(L.t("Actualizando"))
         animateOffsetTo(dp(64).toFloat())
         runCatching { onRefresh() }
         // El refresco real sigue en segundo plano (conteos,
@@ -231,7 +231,7 @@ class PullRefreshLayout(
         super.onInitializeAccessibilityNodeInfo(info)
         info.addAction(
             AccessibilityNodeInfo.AccessibilityAction(
-                ACTION_REFRESH_ID, "Actualizar"
+                ACTION_REFRESH_ID, L.t("Actualizar")
             )
         )
     }

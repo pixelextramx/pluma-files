@@ -100,7 +100,7 @@ object PlaybackCoordinatorRules {
 }
 
 /**
- * Volumen completo (v0.3.35). el usuario notó las canciones
+ * Volumen completo (v0.3.35). Kevin notó las canciones
  * más bajas: el factor de duck (0.25, cuando otra app
  * pide bajar el volumen) podía quedarse pegado. Al
  * pausar se abandona el foco manual, así que el aviso
@@ -110,7 +110,7 @@ object PlaybackCoordinatorRules {
  * foco manual está retenido y sonando; pausar, parar,
  * perder el foco, abrir cola nueva o reanudar sin foco
  * manual restaura 1.0 siempre. Sin normalizador: a
- * el usuario no le gusta y no se añadió.
+ * Kevin no le gusta y no se añadió.
  */
 object VolumeRules {
     const val FULL = 1f
@@ -131,4 +131,46 @@ object VolumeRules {
      *  salvo duck vigente. Tras empalme o pausa, 1.0. */
     fun currentVolume(duckFactor: Float): Float =
         if (duckFactor == DUCKED) DUCKED else FULL
+}
+
+/**
+ * Fundido suave al pausar/reanudar (v1.1.0): el volumen
+ * baja o sube en pasos cortos en vez de cortar de golpe.
+ * Reglas puras: el motor solo aplica el factor de cada
+ * paso y al final restaura el volumen completo (jamás se
+ * queda pegado un factor parcial, lección de v0.3.35).
+ */
+object PauseFadeRules {
+    const val STEPS = 8
+    const val STEP_MS = 35L
+
+    /** Factor del paso [step] (1..STEPS) bajando a pausa. */
+    fun fadeOutFactor(step: Int): Float =
+        (1f - step.toFloat() / STEPS).coerceIn(0f, 1f)
+
+    /** Factor del paso [step] (1..STEPS) subiendo al reanudar. */
+    fun fadeInFactor(step: Int): Float =
+        (step.toFloat() / STEPS).coerceIn(0f, 1f)
+}
+
+/**
+ * Orden aleatorio inteligente (v1.1.0): la canción actual
+ * primero y luego el resto evitando que el mismo artista
+ * suene dos veces seguidas cuando la cola lo permite.
+ * Puro y con semilla, para probarlo en JVM; el motor lo
+ * envuelve en el ShuffleOrder de Media3.
+ */
+object SmartShuffleRules {
+    /** Siguiente índice tras [index] en el orden dado. */
+    fun nextInOrder(order: List<Int>, index: Int): Int {
+        val pos = order.indexOf(index)
+        return if (pos < 0 || pos == order.lastIndex) -1
+        else order[pos + 1]
+    }
+
+    /** Anterior índice antes de [index] en el orden dado. */
+    fun previousInOrder(order: List<Int>, index: Int): Int {
+        val pos = order.indexOf(index)
+        return if (pos <= 0) -1 else order[pos - 1]
+    }
 }

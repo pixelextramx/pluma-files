@@ -77,6 +77,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * manual de esta máquina no lo soporta; ver README). El trabajo pesado
  * (listar, escanear, copiar, mover, papelera) lo hace el motor Rust
  * vía UniFFI, siempre fuera del hilo de pantalla.
+ *
+ * Regla de arquitectura (auditoría v1.1.2, aplicada en
+ * v1.1.3): MainActivity se frena. Cada función nueva va
+ * a su zona (archivo propio, p. ej. SearchIndex.kt) y
+ * aquí solo queda el cableado mínimo con el estado de
+ * pantalla; nada de engordar el centro.
  */
 class MainActivity : Activity() {
 
@@ -117,14 +123,14 @@ class MainActivity : Activity() {
     }
 
     // ---------- Estado de navegación ----------
-    internal enum class Kind { HOME, FOLDER, CATEGORY, RECENT, LARGE, TRASH, SEARCH, ARCHIVE, FAVORITES, DUPLICATES, SPACE_MAP }
+    internal enum class Kind { HOME, FOLDER, CATEGORY, RECENT, LARGE, TRASH, SEARCH, ARCHIVE, FAVORITES, DUPLICATES, SPACE_MAP, TAGS }
 
     // Ventanas con cuadro de búsqueda bajo el encabezado (v0.1.6).
     // Inicio lo lleva dentro de su cuerpo, sobre la tarjeta de
     // almacenamiento; el comprimido no tenía búsqueda.
     private val SEARCHABLE_KINDS = setOf(
         Kind.HOME, Kind.FOLDER, Kind.CATEGORY, Kind.RECENT, Kind.LARGE,
-        Kind.TRASH, Kind.FAVORITES
+        Kind.TRASH, Kind.FAVORITES, Kind.TAGS
     )
     internal data class Screen(
         val kind: Kind, val title: String,
@@ -153,7 +159,7 @@ class MainActivity : Activity() {
     internal var currentTabsScreen: Screen? = null
     // Álbumes en Imágenes y Videos (v0.3.1): cuadrícula de
     // carpetas con portada al entrar, como la galería que mostró
-    // el usuario. `albumOpen` es la carpeta abierta, o las claves
+    // Kevin. `albumOpen` es la carpeta abierta, o las claves
     // especiales de «Todas/Todos» y «Favoritos»; null = se ve la
     // cuadrícula de álbumes. Al abrir un álbum de carpeta se
     // sincroniza `activeFolderTab`, así búsqueda local, selección
@@ -170,6 +176,10 @@ class MainActivity : Activity() {
     // porque el visor también puede marcar/desmarcar.
     internal val favorites = mutableSetOf<String>()
     internal val favoritesLock = Any()
+    // Etiquetas de colores (v1.0.6): ruta -> color, en
+    // preferencias «pluma» como los favoritos.
+    internal val tags = mutableMapOf<String, String>()
+    internal val tagsLock = Any()
     internal var subtitleView: TextView? = null
     internal var selectionTitleView: TextView? = null
     // Lista visible (v0.2.2): permite actualizar la categoría en su
@@ -185,7 +195,7 @@ class MainActivity : Activity() {
     }
     internal var currentAdapter: BaseAdapter? = null
     internal var currentStatusView: TextView? = null
-    // Posición de la lista (v0.3.2): el usuario perdía su lugar al
+    // Posición de la lista (v0.3.2): Kevin perdía su lugar al
     // seleccionar varios archivos o al volver de visualizar uno,
     // porque render() reconstruye la pantalla entera y la lista
     // nueva nacía en el primer archivo. Antes de reconstruir se
@@ -202,6 +212,10 @@ class MainActivity : Activity() {
     internal var loadSeq = 0
     internal val selection = linkedSetOf<String>()
     internal var picker: Pair<Boolean, List<Item>>? = null // true=copiar, false=mover
+    // Doble panel en pantalla ancha (v1.1.0): carpeta del
+    // panel derecho; null = aún sin abrir.
+    internal var dualPanelPath: String? = null
+    internal var dualPanelItems: List<Item> = emptyList()
     // Selector de destino para comprimir (v0.1.12): selección, nombre
     // del ZIP y destino anterior (para volver al diálogo si cancela).
     internal var compressPicker: Triple<List<Item>, String, String>? = null
@@ -223,14 +237,14 @@ class MainActivity : Activity() {
     // Hueco del cuerpo bajo el recuadro (v0.3.30): los
     // resultados se pintan intercambiando solo este hueco,
     // sin render() completo, para que el campo conserve
-    // foco, cursor y teclado mientras el usuario escribe.
+    // foco, cursor y teclado mientras Kevin escribe.
     internal var inlineBodySlot: FrameLayout? = null
     internal var inlineBodyScreen: Screen? = null
     internal var inlineChromeViews: List<View> = emptyList()
     internal var inlineSeq = 0
     internal val inlineDebounce = Runnable { runInlineSearch() }
     // APK esperando el permiso de instalar apps desconocidas (v0.2.1):
-    // al volver de Ajustes se reintenta solo si el usuario lo permitió.
+    // al volver de Ajustes se reintenta solo si Kevin lo permitió.
     internal var pendingInstall: Item? = null
     internal var awaitingInstallPermission = false
     // Contraseñas de comprimidos de esta sesión: SOLO en memoria,
@@ -240,7 +254,7 @@ class MainActivity : Activity() {
     // Duplicados y mapa de espacio (v0.3.5): resultados en
     // memoria de la sesión, progreso y cancelación. Nunca se
     // borra nada automático: duplicados solo mueve a papelera
-    // lo que el usuario marque y confirme.
+    // lo que Kevin marque y confirme.
     internal sealed interface DuplicateRow {
         data class Header(val group: DuplicateUiGroup, val index: Int) : DuplicateRow
         data class FileRow(val group: DuplicateUiGroup, val item: Item) : DuplicateRow
@@ -273,6 +287,13 @@ class MainActivity : Activity() {
     // recientes, grandes y búsqueda global). Se llena en segundo plano.
     @Volatile internal var scanCache: List<Item>? = null
     internal var scanning = false
+    // Índice en disco (v1.1.3): se intenta cargar una vez
+    // por proceso al pedir el índice; la lógica vive en
+    // SearchIndex.kt (zona nueva: MainActivity no crece).
+    internal var diskIndexTried = false
+    // Invalidar a medio escaneo ya no se pierde: al
+    // terminar, se re-escanea una vez más.
+    private var pendingRescan = false
     // Escaneo perezoso (v0.3.32): el índice solo se pide
     // cuando búsqueda global/Recientes/Grandes o el gesto
     // de actualizar lo necesitan (ScanPolicy). Una vez
@@ -322,6 +343,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        L.init(this)
         prefs = getSharedPreferences("pluma", Context.MODE_PRIVATE)
         // Los conteos guardados por versiones anteriores a la v0.1.11
         // incluían miniaturas (.thumbnails); no se reutilizan.
@@ -338,18 +360,96 @@ class MainActivity : Activity() {
             favorites.addAll(Favorites.load(this))
         }
         pruneFavoritesAsync()
+        synchronized(tagsLock) {
+            tags.clear()
+            tags.putAll(Tags.load(this))
+        }
+        pruneTagsAsync()
         pal = computePalette()
         container = FrameLayout(this)
         setContentView(container)
+        // Acceso rápido a carpeta (v1.1.0) desde la pantalla
+        // de inicio del teléfono.
+        handleOpenPathIntent(intent)
+        // Cola de música guardada (v1.1.0): el mini-reproductor
+        // la ofrece en pausa, donde quedó.
+        if (MusicEngine.queuePaths.isEmpty()) {
+            runCatching {
+                if (MusicEngine.restoreSavedQueue(this)) {
+                    MusicSession.started = true
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (handleOpenPathIntent(intent)) render()
+    }
+
+    /** Abre la carpeta del acceso directo, con huella si
+     *  está bloqueada. True si navegó. */
+    private fun handleOpenPathIntent(intent: Intent?): Boolean {
+        val path = intent?.getStringExtra("open_path") ?: return false
+        intent.removeExtra("open_path")
+        val dir = File(path)
+        if (!dir.isDirectory) return false
+        openFolderGuarded(
+            Item(path, dir.name, true, 0, dir.lastModified())
+        )
+        return true
+    }
+
+    /** Entra a una carpeta; si está bloqueada con huella
+     *  (v1.1.0) y aún no se desbloqueó en esta sesión,
+     *  pide huella o PIN antes de mostrarla. */
+    internal fun openFolderGuarded(item: Item) {
+        val locked = runCatching {
+            FolderLock.isLocked(this, item.path)
+        }.getOrDefault(false)
+        if (!locked ||
+            FolderLock.isUnlockedInSession(item.path)
+        ) {
+            stack.add(Screen(Kind.FOLDER, item.name, item.path))
+            render()
+            return
+        }
+        if (!FolderLock.canAuthenticate(this)) {
+            toast(
+                L.t("Esta carpeta está bloqueada, pero el ") +
+                    L.t("teléfono no tiene huella ni PIN para abrirla.")
+            )
+            return
+        }
+        FolderLock.authenticate(
+            this,
+            L.t("Carpeta bloqueada"),
+            item.name
+        ) { ok ->
+            if (ok) {
+                FolderLock.markUnlocked(item.path)
+                stack.add(
+                    Screen(Kind.FOLDER, item.name, item.path)
+                )
+                render()
+            } else {
+                toast(L.t("No se pudo desbloquear"))
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        PlumaDiagnostics.noteZone("Explorador")
+        PlumaDiagnostics.noteZone(L.t("Explorador"))
         if (MusicSession.started) MusicEngine.addListener(musicListener)
         synchronized(favoritesLock) {
             favorites.clear()
             favorites.addAll(Favorites.load(this))
+        }
+        synchronized(tagsLock) {
+            tags.clear()
+            tags.putAll(Tags.load(this))
         }
         if (Environment.isExternalStorageManager()) {
             refreshCounts()
@@ -366,7 +466,7 @@ class MainActivity : Activity() {
             maybeAutoRescan()
             maybeShowDiagnosticNotice()
             // Volvimos de Ajustes tras pedir permiso de instalación:
-            // si el usuario lo permitió, el instalador se abre solo.
+            // si Kevin lo permitió, el instalador se abre solo.
             if (awaitingInstallPermission) {
                 awaitingInstallPermission = false
                 val item = pendingInstall
@@ -375,8 +475,8 @@ class MainActivity : Activity() {
                     if (packageManager.canRequestPackageInstalls()) {
                         launchInstaller(item)
                     } else {
-                        toast("No se permitió instalar desde Pluma Files. " +
-                            "Toca el APK otra vez si quieres intentarlo de nuevo.")
+                        toast(L.t("No se permitió instalar desde Pluma Files. ") +
+                            L.t("Toca el APK otra vez si quieres intentarlo de nuevo."))
                     }
                 }
             }
@@ -447,25 +547,25 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         })
         layout.addView(TextView(this).apply {
-            text = "Navega, ligero como una pluma"
+            text = L.t("Navega, ligero como una pluma")
             textSize = 15f
             setTextColor(pal.muted)
             gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, dp(18))
         })
         layout.addView(TextView(this).apply {
-            text = "Para mostrarte tus carpetas, Pluma Files necesita el permiso " +
-                "«Acceso a todos los archivos».\n\n" +
-                "Es el permiso normal de cualquier explorador de archivos. " +
-                "La app no tiene internet, no tiene cuentas y no manda nada a ningún lado: " +
-                "solo trabaja con los archivos de tu teléfono.\n\n" +
-                "Al tocar el botón se abren los Ajustes de Android; ahí activa " +
-                "«Permitir acceso para administrar todos los archivos» y regresa."
+            text = L.t("Para mostrarte tus carpetas, Pluma Files necesita el permiso ") +
+                L.t("«Acceso a todos los archivos».\n\n") +
+                L.t("Es el permiso normal de cualquier explorador de archivos. ") +
+                L.t("La app no tiene internet, no tiene cuentas y no manda nada a ningún lado: ") +
+                L.t("solo trabaja con los archivos de tu teléfono.\n\n") +
+                L.t("Al tocar el botón se abren los Ajustes de Android; ahí activa ") +
+                L.t("«Permitir acceso para administrar todos los archivos» y regresa.")
             textSize = 16f
             setTextColor(pal.text)
         })
         layout.addView(Button(this).apply {
-            text = "Conceder acceso a todos los archivos"
+            text = L.t("Conceder acceso a todos los archivos")
             setOnClickListener { openAllFilesSettings() }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -501,11 +601,19 @@ class MainActivity : Activity() {
      *  escaneo completo. */
     internal fun ensureScan(force: Boolean = false) {
         scanWanted = true
-        if (force) scanCache = null
-        if (scanCache == null && !scanning) startScan()
+        if (force) {
+            scanCache = null
+            diskIndexTried = true
+        }
+        if (scanCache == null && !scanning) {
+            if (!diskIndexTried) {
+                diskIndexTried = true
+                loadDiskIndexThenScan()
+            } else startScan()
+        }
     }
 
-    private fun startScan() {
+    internal fun startScan() {
         scanning = true
         val startedMs = System.currentTimeMillis()
         bg.execute {
@@ -519,40 +627,33 @@ class MainActivity : Activity() {
                 // avisar, no cerrarse al arrancar (pasó en la v0.1.2).
                 emptyList()
             }
+            // v1.1.3: el índice bueno se guarda en disco
+            // para el próximo arranque; uno vacío (fallo)
+            // nunca pisa el guardado.
+            if (result.isNotEmpty()) {
+                SearchIndex.save(
+                    indexFile(), rootPath, result,
+                    System.currentTimeMillis()
+                )
+            }
             val scanMs = System.currentTimeMillis() - startedMs
             runOnUiThread {
                 scanning = false
-                scanCache = result
+                // Un escaneo vacío con índice previo (p. ej.
+                // cargado de disco) no lo borra: fue un fallo,
+                // no un teléfono sin archivos.
+                if (result.isNotEmpty() || scanCache.isNullOrEmpty()) {
+                    scanCache = result
+                }
                 // Medición (v0.3.32, punto 12): tiempo de
                 // escaneo y tamaño del índice al diagnóstico
                 // compartible, sin rutas ni datos personales.
                 PlumaPerf.noteScan(this, scanMs, result.size)
-                if (result.isNotEmpty()) {
-                    // El escaneo es la verdad que coincide con las
-                    // listas; se guarda para el próximo arranque en frío.
-                    val counts = categories.associate { it.title to scanCount(it, result) }
-                    mediaCounts = counts
-                    persistCounts(counts)
+                onIndexReady(scanCache ?: result)
+                if (pendingRescan) {
+                    pendingRescan = false
+                    startScan()
                 }
-                val top = stack.last()
-                if (picker == null && compressPicker == null &&
-                    top.kind in setOf(Kind.CATEGORY, Kind.RECENT, Kind.LARGE) &&
-                    itemsScreen == top && result.isNotEmpty() &&
-                    currentAdapter != null
-                ) {
-                    // La ventana ya se ve (MediaStore o escaneo
-                    // anterior): el escaneo solo reconcilia en su
-                    // sitio, sin perder scroll ni selección (v0.2.2).
-                    reconcileVisible(top, result)
-                } else if (inlineEverywhere &&
-                    inlineQuery.isNotEmpty() &&
-                    inlineSearchScreen == top
-                ) {
-                    // La búsqueda global esperaba el índice:
-                    // ahora sí busca, sin reconstruir el
-                    // recuadro ni cerrar el teclado.
-                    runInlineSearch()
-                } else if (top.kind != Kind.FOLDER && picker == null) render()
             }
         }
     }
@@ -565,8 +666,16 @@ class MainActivity : Activity() {
                 scanWanted, scanCache != null
             )
         ) return
+        if (scanning) {
+            // v1.1.3: el escaneo en curso puede traer la
+            // foto de antes del cambio; al terminar se
+            // re-escanea una vez. El índice viejo se queda
+            // visible mientras tanto.
+            pendingRescan = true
+            return
+        }
         scanCache = null
-        if (!scanning) startScan()
+        startScan()
     }
 
     // ---------- Catálogo (v0.3.4) ----------
@@ -576,7 +685,7 @@ class MainActivity : Activity() {
     // fuentes. Aquí solo delegaciones con el estado de la
     // pantalla (raíz, papelera, orden, registro de miniaturas).
 
-    private fun persistCounts(counts: Map<String, Int>) =
+    internal fun persistCounts(counts: Map<String, Int>) =
         Catalog.persistCounts(prefs, counts, showHidden)
 
 
@@ -692,7 +801,7 @@ class MainActivity : Activity() {
         val screen = stack.last()
         if (screen.kind !in setOf(
                 Kind.CATEGORY, Kind.FOLDER, Kind.RECENT, Kind.LARGE,
-                Kind.FAVORITES, Kind.TRASH
+                Kind.FAVORITES, Kind.TRASH, Kind.TAGS
             )
         ) return
         if (itemsScreen != screen || currentAdapter == null) return
@@ -761,7 +870,7 @@ class MainActivity : Activity() {
                     done()
                 }
             }
-            Kind.FAVORITES, Kind.TRASH -> {
+            Kind.FAVORITES, Kind.TRASH, Kind.TAGS -> {
                 loadItems(screen) { loaded, error ->
                     if (stack.last() == screen && error == null)
                         updateVisibleList(screen, loaded)
@@ -794,7 +903,7 @@ class MainActivity : Activity() {
         if (returnPath != null && anchorKey != null) {
             // Volvimos del visor/reproductor/lector/editor: la
             // lista queda en el archivo actual de esa pantalla,
-            // aunque el usuario haya avanzado a otro (p. ej. deslizando
+            // aunque Kevin haya avanzado a otro (p. ej. deslizando
             // fotos). La ventana guardada queda para el vecino
             // más cercano si ese archivo ya no existe.
             val old = savedAnchors[anchorKey]
@@ -833,11 +942,11 @@ class MainActivity : Activity() {
         if (picker != null || compressPicker != null) {
             root.addView(header(
                 title = when {
-                    compressPicker != null -> "Guardar ZIP en…"
-                    picker!!.first -> "Copiar a…"
-                    else -> "Mover a…"
+                    compressPicker != null -> L.t("Guardar ZIP en…")
+                    picker!!.first -> L.t("Copiar a…")
+                    else -> L.t("Mover a…")
                 },
-                subtitle = pickerPath.removePrefix(rootPath).ifEmpty { "Almacenamiento interno" },
+                subtitle = pickerPath.removePrefix(rootPath).ifEmpty { L.t("Almacenamiento interno") },
                 showBack = true
             ) {
                 if (compressPicker != null) cancelCompressPicker()
@@ -849,7 +958,7 @@ class MainActivity : Activity() {
             val screen = stack.last()
             root.addView(headerFor(screen))
             // Cuadro de búsqueda bajo el encabezado en cada ventana que
-            // tiene buscar (v0.1.6, pedido por el usuario), igual que en
+            // tiene buscar (v0.1.6, pedido por Kevin), igual que en
             // Inicio y en vez de la lupa suelta. En el comprimido no
             // había búsqueda y no se inventa una; en selección tampoco.
             if (selection.isEmpty() && screen.kind in SEARCHABLE_KINDS) {
@@ -893,7 +1002,10 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
-            root.addView(wrapPullRefresh(screen, bodySlot), weight1())
+            root.addView(
+                wrapPullRefresh(screen, wrapDualPanel(screen, bodySlot)),
+                weight1()
+            )
             // Mini-reproductor (v0.2.3): si hay música cargada, se
             // puede pausar, saltar o volver al reproductor sin
             // perder la cola mientras se navega por la app.
@@ -929,7 +1041,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         if (showBack) {
-            row.addView(headerButton(PromoIcon.BACK, "Volver") { onBack() })
+            row.addView(headerButton(PromoIcon.BACK, L.t("Volver")) { onBack() })
         } else {
             row.addView(logoView(dp(46)).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply {
@@ -962,29 +1074,30 @@ class MainActivity : Activity() {
             // La búsqueda vive en el cuadro bajo el encabezado (Inicio
             // v0.1.5, resto de ventanas v0.1.6); sin lupa suelta.
             if ((screen.kind == Kind.FOLDER || screen.kind == Kind.CATEGORY ||
-                screen.kind == Kind.SEARCH || screen.kind == Kind.FAVORITES) &&
+                screen.kind == Kind.SEARCH || screen.kind == Kind.FAVORITES ||
+                screen.kind == Kind.TAGS) &&
                 !isAlbumsGrid(screen)
             ) {
                 row.addView(headerButton(
                     if (gridMode) PromoIcon.LIST else PromoIcon.GRID,
-                    if (gridMode) "Ver en lista" else "Ver en cuadrícula"
+                    if (gridMode) L.t("Ver en lista") else L.t("Ver en cuadrícula")
                 ) {
                     prefs.edit().putBoolean("grid", !gridMode).apply(); render()
                 })
-                row.addView(headerButton(PromoIcon.SORT, "Ordenar") { showSortDialog() })
+                row.addView(headerButton(PromoIcon.SORT, L.t("Ordenar")) { showSortDialog() })
             }
             if (screen.kind == Kind.FOLDER) {
-                row.addView(headerButton(PromoIcon.PLUS, "Crear carpeta") { showCreateFolderDialog(screen.path ?: rootPath) })
+                row.addView(headerButton(PromoIcon.PLUS, L.t("Crear carpeta")) { showCreateFolderDialog(screen.path ?: rootPath) })
             }
             if (screen.kind == Kind.TRASH) {
-                row.addView(headerButton(PromoIcon.TRASH, "Vaciar papelera") { confirmEmptyTrash() })
+                row.addView(headerButton(PromoIcon.TRASH, L.t("Vaciar papelera")) { confirmEmptyTrash() })
             }
             if (screen.kind == Kind.HOME) {
                 // Sin botón de refrescar desde v0.3.26: se
                 // actualiza arrastrando hacia abajo.
                 row.addView(headerButton(
                     if (pal.dark) PromoIcon.SUN else PromoIcon.MOON,
-                    if (pal.dark) "Cambiar tema, ahora oscuro" else "Cambiar tema, ahora claro"
+                    if (pal.dark) L.t("Cambiar tema, ahora oscuro") else L.t("Cambiar tema, ahora claro")
                 ) { showThemeDialog() })
             }
             // Duplicados y Mapa también se actualizan
@@ -1023,7 +1136,7 @@ class MainActivity : Activity() {
     private fun wrapPullRefresh(screen: Screen, body: View): View {
         if (screen.kind !in setOf(
                 Kind.HOME, Kind.CATEGORY, Kind.FOLDER, Kind.RECENT,
-                Kind.LARGE, Kind.FAVORITES, Kind.TRASH,
+                Kind.LARGE, Kind.FAVORITES, Kind.TRASH, Kind.TAGS,
                 Kind.DUPLICATES, Kind.SPACE_MAP
             )
         ) return body
@@ -1056,7 +1169,7 @@ class MainActivity : Activity() {
                 refreshVisibleList()
                 ensureScan(force = true)
             }
-            Kind.FOLDER, Kind.FAVORITES, Kind.TRASH -> {
+            Kind.FOLDER, Kind.FAVORITES, Kind.TRASH, Kind.TAGS -> {
                 refreshVisibleList()
             }
             Kind.RECENT, Kind.LARGE -> {
@@ -1073,6 +1186,214 @@ class MainActivity : Activity() {
             }
             else -> Unit
         }
+    }
+
+    /**
+     * Doble panel en tablet/pantalla ancha (v1.1.0): a la
+     * izquierda la pantalla de siempre y a la derecha otra
+     * carpeta, para copiar/mover la selección con un toque
+     * sin salir y entrar. En teléfono no cambia nada.
+     */
+    internal fun wrapDualPanel(screen: Screen, body: View): View {
+        val widthDp = resources.displayMetrics.widthPixels /
+            resources.displayMetrics.density
+        if (widthDp < 840 || picker != null ||
+            compressPicker != null ||
+            screen.kind !in setOf(
+                Kind.FOLDER, Kind.CATEGORY, Kind.FAVORITES,
+                Kind.TAGS, Kind.RECENT, Kind.LARGE
+            )
+        ) return body
+        if (dualPanelPath == null) dualPanelPath = rootPath
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        row.addView(body, LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.MATCH_PARENT, 1.15f))
+        row.addView(View(this).apply {
+            setBackgroundColor(pal.divider)
+            layoutParams = LinearLayout.LayoutParams(
+                dp(1).coerceAtLeast(1),
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        })
+        row.addView(dualPanelBody(), LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        return row
+    }
+
+    private fun dualPanelBody(): View {
+        val path = dualPanelPath ?: rootPath
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(pal.card)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        col.addView(TextView(this).apply {
+            text = File(path).name.ifEmpty {
+                L.t("Almacenamiento interno")
+            }
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        col.addView(TextView(this).apply {
+            text = path.removePrefix(rootPath)
+                .ifEmpty { L.t("Almacenamiento interno") }
+            textSize = 12.5f
+            setTextColor(pal.muted)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        })
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        fun actionButton(label: String, action: () -> Unit) =
+            TextView(this).apply {
+                text = label
+                textSize = 14f
+                gravity = Gravity.CENTER
+                minHeight = dp(44)
+                setTextColor(pal.text)
+                background = rounded(pal.chip, dp(999))
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                isClickable = true
+                isFocusable = true
+                contentDescription = label
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { marginEnd = dp(8) }
+                setOnClickListener { action() }
+            }
+        actions.addView(actionButton(L.t("Subir")) {
+            val parent = File(path).parent
+            if (parent != null &&
+                parent.startsWith(rootPath)
+            ) {
+                dualPanelPath = parent
+                render()
+            }
+        })
+        actions.addView(actionButton(L.t("Copiar aquí")) {
+            dualPanelTransfer(copy = true)
+        })
+        actions.addView(actionButton(L.t("Mover aquí")) {
+            dualPanelTransfer(copy = false)
+        })
+        col.addView(actions)
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        col.addView(ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listBox)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        })
+        val loadingText = TextView(this).apply {
+            text = L.t("Cargando…")
+            setTextColor(pal.muted)
+            setPadding(dp(8), dp(16), dp(8), dp(16))
+        }
+        listBox.addView(loadingText)
+        bg.execute {
+            val entries = runCatching {
+                File(path).listFiles()?.map {
+                    Item(
+                        it.path, it.name, it.isDirectory,
+                        if (it.isDirectory) 0 else it.length(),
+                        it.lastModified()
+                    )
+                }?.sortedWith(
+                    compareByDescending<Item> { it.isDir }
+                        .thenBy { it.name.lowercase() }
+                ) ?: emptyList()
+            }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (dualPanelPath != path) return@runOnUiThread
+                dualPanelItems = entries
+                listBox.removeAllViews()
+                if (entries.isEmpty()) {
+                    listBox.addView(TextView(this).apply {
+                        text = L.t("Esta carpeta está vacía")
+                        setTextColor(pal.muted)
+                        setPadding(dp(8), dp(16), dp(8), dp(16))
+                    })
+                }
+                entries.forEach { item ->
+                    listBox.addView(LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(8), dp(10), dp(8), dp(10))
+                        isClickable = true
+                        isFocusable = true
+                        contentDescription = item.name
+                        addView(PromoIconView(
+                            this@MainActivity,
+                            if (item.isDir) PromoIcon.FOLDER
+                            else PromoIcon.DOC,
+                            pal.accent
+                        ).apply {
+                            layoutParams =
+                                LinearLayout.LayoutParams(
+                                    dp(26), dp(26)
+                                ).apply { marginEnd = dp(10) }
+                        })
+                        addView(TextView(this@MainActivity).apply {
+                            text = item.name
+                            textSize = 15f
+                            setTextColor(pal.text)
+                            maxLines = 1
+                            ellipsize =
+                                android.text.TextUtils
+                                    .TruncateAt.END
+                        })
+                        setOnClickListener {
+                            if (item.isDir) {
+                                val locked = runCatching {
+                                    FolderLock.isLocked(
+                                        this@MainActivity, item.path
+                                    )
+                                }.getOrDefault(false)
+                                if (locked && !FolderLock
+                                        .isUnlockedInSession(item.path)
+                                ) {
+                                    openFolderGuarded(item)
+                                } else {
+                                    dualPanelPath = item.path
+                                    render()
+                                }
+                            } else {
+                                openItem(item, stack.last())
+                            }
+                        }
+                    })
+                }
+            }
+        }
+        return col
+    }
+
+    /** Copia o mueve la selección al panel derecho. */
+    private fun dualPanelTransfer(copy: Boolean) {
+        val dest = dualPanelPath ?: return
+        val chosen = items.filter { it.path in selection }
+        if (chosen.isEmpty()) {
+            toast(
+                L.t("Selecciona archivos a la izquierda ") +
+                    L.t("manteniendo presionado uno.")
+            )
+            return
+        }
+        picker = copy to chosen
+        pickerPath = dest
+        // El selector de siempre confirma destino y nunca
+        // sobrescribe; aquí ya viene puesto el del panel.
+        render()
     }
 
     internal fun bodyFor(screen: Screen): View {
@@ -1094,7 +1415,7 @@ class MainActivity : Activity() {
             } catch (e: Throwable) {
                 // La vista nueva nunca cierra Pluma: aviso y de
                 // vuelta a la lista de siempre (v0.3.1).
-                toast("No se pudo abrir Álbumes; se muestra la lista")
+                toast(L.t("No se pudo abrir Álbumes; se muestra la lista"))
                 prefs.edit().putBoolean("albums_" + screen.title, false).apply()
                 listBody(screen)
             }
@@ -1118,9 +1439,7 @@ class MainActivity : Activity() {
 
     internal fun openItem(item: Item, screen: Screen) {
         when {
-            item.isDir -> {
-                stack.add(Screen(Kind.FOLDER, item.name, item.path)); render()
-            }
+            item.isDir -> openFolderGuarded(item)
             screen.kind == Kind.TRASH -> showTrashItemMenu(item)
             item.extension == "apk" -> installApk(item)
             item.extension in setOf("zip", "rar", "7z") -> openArchive(item)
@@ -1128,6 +1447,7 @@ class MainActivity : Activity() {
             item.extension in AUDIO_EXTS -> playMusic(item)
             item.extension in IMAGE_EXTS -> openImageViewer(item)
             item.extension == "pdf" -> openReader(item, pdf = true)
+            isEpubFile(item) -> openEpubReader(item)
             isOfficeFile(item) -> openOfficeReader(item)
             item.extension in OLD_OFFICE_EXTS -> showOldOfficeDialog(item)
             isTextFile(item) -> openReader(item, pdf = false)
@@ -1144,8 +1464,8 @@ class MainActivity : Activity() {
         // En memoria, no por Intent (límite Binder ~1 MiB),
         // por la pieza «pantalla segura» (v0.3.20).
         openScreenSafely(
-            zone = "Video",
-            failureMessage = "No se pudo abrir el reproductor de video",
+            zone = L.t("Video"),
+            failureMessage = L.t("No se pudo abrir el reproductor de video"),
             handoffKey = "videos",
             handoffPaths = videos.map { it.path },
             handoffNames = videos.map { it.name }
@@ -1181,18 +1501,18 @@ class MainActivity : Activity() {
         } catch (e: Throwable) {
             // v0.3.29: causa en español y diagnóstico
             // compartible, sin rutas personales.
-            recordPlumaDiagnostic(this, "abrir música", e)
+            recordPlumaDiagnostic(this, L.t("abrir música"), e)
             toast(
-                "No se pudo reproducir «${item.name}»: " +
+                L.t("No se pudo reproducir «{0}»: ", item.name) +
                     (e.javaClass.simpleName) +
-                    ". Quedó en el diagnóstico."
+                    L.t(". Quedó en el diagnóstico.")
             )
             return
         }
         val opened = openScreenSafely(
-            zone = "Música",
+            zone = L.t("Música"),
             failureMessage =
-                "La canción suena, pero no se pudo abrir el reproductor"
+                L.t("La canción suena, pero no se pudo abrir el reproductor")
         ) { Intent(this, MusicActivity::class.java) }
         if (!opened) render()
     }
@@ -1215,8 +1535,8 @@ class MainActivity : Activity() {
         // límite Binder (~1 MiB) cerraba Pluma al abrir el
         // visor (v0.2.8, TransactionTooLargeException).
         openScreenSafely(
-            zone = "Visor de imágenes",
-            failureMessage = "No se pudo abrir el visor de imágenes",
+            zone = L.t("Visor de imágenes"),
+            failureMessage = L.t("No se pudo abrir el visor de imágenes"),
             handoffKey = "images",
             handoffPaths = images.map { it.path },
             handoffNames = images.map { it.name }
@@ -1233,8 +1553,8 @@ class MainActivity : Activity() {
         // Antes sin captura de fallos; ahora por la pieza
         // «pantalla segura» como el resto (v0.3.20).
         openScreenSafely(
-            zone = "Lector",
-            failureMessage = "No se pudo abrir el lector"
+            zone = L.t("Lector"),
+            failureMessage = L.t("No se pudo abrir el lector")
         ) {
             Intent(
                 this,
@@ -1247,12 +1567,26 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Lector EPUB interno (v1.0.6): capítulos en texto
+     *  limpio con el motor Rust, sin salir de Pluma. */
+    private fun openEpubReader(item: Item) {
+        openScreenSafely(
+            zone = L.t("Lector EPUB"),
+            failureMessage = L.t("No se pudo abrir el lector de libros")
+        ) {
+            Intent(this, EpubReaderActivity::class.java).apply {
+                putExtra("path", item.path)
+                putExtra("name", item.name)
+            }
+        }
+    }
+
     /** Lector Office interno (v0.3.15): Word, Excel y
      *  PowerPoint modernos con parser propio en Rust. */
     private fun openOfficeReader(item: Item) {
         openScreenSafely(
-            zone = "Lector Office",
-            failureMessage = "No se pudo abrir el lector Office"
+            zone = L.t("Lector Office"),
+            failureMessage = L.t("No se pudo abrir el lector Office")
         ) {
             Intent(this, OfficeReaderActivity::class.java).apply {
                 putExtra("path", item.path)
@@ -1267,12 +1601,12 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle(item.name)
             .setMessage(
-                "Este archivo es de formato antiguo (.doc/.xls/.ppt) " +
-                    "y todavía no se lee dentro de Pluma. " +
-                    "Puedes abrirlo con otra app."
+                L.t("Este archivo es de formato antiguo (.doc/.xls/.ppt) ") +
+                    L.t("y todavía no se lee dentro de Pluma. ") +
+                    L.t("Puedes abrirlo con otra app.")
             )
-            .setPositiveButton("Abrir con otra app") { _, _ -> openFile(this, item) }
-            .setNegativeButton("Cerrar", null)
+            .setPositiveButton(L.t("Abrir con otra app")) { _, _ -> openFile(this, item) }
+            .setNegativeButton(L.t("Cerrar"), null)
             .show()
     }
 
@@ -1296,8 +1630,8 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(8), dp(6), dp(8))
             setOnClickListener {
                 openScreenSafely(
-                    zone = "Música",
-                    failureMessage = "No se pudo abrir el reproductor"
+                    zone = L.t("Música"),
+                    failureMessage = L.t("No se pudo abrir el reproductor")
                 ) { Intent(this@MainActivity, MusicActivity::class.java) }
             }
         }
@@ -1365,7 +1699,7 @@ class MainActivity : Activity() {
         }
         bar.addView(FrameLayout(this).apply {
             contentDescription =
-                if (MusicEngine.isPlaying) "Pausar" else "Reproducir"
+                if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
             isClickable = true
             background = promoPlayCircle(promo)
             layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
@@ -1382,10 +1716,10 @@ class MainActivity : Activity() {
             })
             setOnClickListener { MusicEngine.toggle() }
         })
-        bar.addView(miniButton(PromoIcon.NEXT, "Canción siguiente") {
+        bar.addView(miniButton(PromoIcon.NEXT, L.t("Canción siguiente")) {
             MusicEngine.next()
         })
-        bar.addView(miniButton(PromoIcon.CLOSE, "Cerrar reproductor") {
+        bar.addView(miniButton(PromoIcon.CLOSE, L.t("Cerrar reproductor")) {
             MusicEngine.stop(this)
         })
         return bar
@@ -1484,6 +1818,17 @@ class MainActivity : Activity() {
                     Item(it, f.name, false, f.length(), f.lastModified())
                 }
         }
+        Kind.TAGS -> {
+            if (itemsScreen == screen && snapshot.isNotEmpty()) snapshot
+            else synchronized(tagsLock) {
+                TagRules.pathsFor(tags, screen.path ?: "")
+            }.filter { File(it).exists() }
+                .map {
+                    val f = File(it)
+                    Item(it, f.name, f.isDirectory, f.length(),
+                        f.lastModified())
+                }
+        }
         Kind.RECENT -> {
             val fromCache = visibleItems(cache ?: emptyList())
                 .filterNot { it.isThumbnail() }
@@ -1561,5 +1906,5 @@ class MainActivity : Activity() {
     internal fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     internal fun toast(text: String) =
-        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+        Toast.makeText(this, L.t(text), Toast.LENGTH_LONG).show()
 }

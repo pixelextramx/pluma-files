@@ -35,7 +35,7 @@ import java.io.File
  * Reproductor de música interno (v0.2.3). Reutiliza el mismo
  * ExoPlayer (Media3) del reproductor de video: FLAC, MP3, AAC/M4A,
  * OGG/Opus y WAV del almacenamiento, sin salir de Pluma Files y sin
- * internet. La cola es la lista donde estaba el usuario (categoría
+ * internet. La cola es la lista donde estaba Kevin (categoría
  * Audio completa o carpeta), en el orden visible.
  *
  * Piezas:
@@ -76,6 +76,15 @@ object MusicEngine {
     private var currentUsesCrossfadeProcessor = false
     private var preparedNextIndex = -1
     private var duckFactor = 1f
+    // v1.1.0: fundido al pausar/reanudar, aleatorio
+    // inteligente, cola guardada e historial/estadísticas.
+    private var pauseFadeStep = 0
+    private var pauseFadeRunnable: Runnable? = null
+    var smartShuffle = false
+        private set
+    private var lastRecordedPath: String? = null
+    private var lastQueueSaveMs = 0L
+    private var listenedTickMs = 0L
     private var resumeOnFocusGain = false
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -93,7 +102,7 @@ object MusicEngine {
             try {
                 tickCrossfade()
             } catch (e: Throwable) {
-                recordMusicDiagnostic("crossfade: tick", e)
+                recordMusicDiagnostic(L.t("crossfade: tick"), e)
                 crossfadeBroken = true
                 if (fading) cancelFade()
             }
@@ -120,6 +129,53 @@ object MusicEngine {
     private fun notifyListeners() {
         listeners.toList().forEach { runCatching { it() } }
         runCatching { onServiceUpdate?.invoke() }
+        appContext?.let { ctx ->
+            runCatching { MusicWidget.update(ctx) }
+        }
+    }
+
+    /** Guarda la cola actual (v1.1.0) para continuar donde
+     *  iba al reabrir la app. Con freno: el tick la pide
+     *  seguido y guardar en prefs cada 200 ms sobra. */
+    fun saveQueueNow(force: Boolean = false) {
+        val ctx = appContext ?: return
+        if (queuePaths.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastQueueSaveMs < 5000) return
+        lastQueueSaveMs = now
+        runCatching {
+            MusicLibrary.saveQueue(
+                ctx, queuePaths, queueNames,
+                currentIndex.coerceAtLeast(0),
+                (player?.currentPosition ?: 0L).coerceAtLeast(0L)
+            )
+        }
+    }
+
+    /** Anota la canción que empezó a sonar (historial,
+     *  conteo y artista para estadísticas, v1.1.0). El
+     *  artista se lee del archivo en segundo plano porque
+     *  los metadatos de ExoPlayer pueden llegar después. */
+    private fun recordCurrentPlay() {
+        val ctx = appContext ?: return
+        val path = currentPath() ?: return
+        if (path == lastRecordedPath) return
+        lastRecordedPath = path
+        Thread {
+            val artist = runCatching {
+                val r = android.media.MediaMetadataRetriever()
+                try {
+                    r.setDataSource(path)
+                    r.extractMetadata(
+                        android.media.MediaMetadataRetriever
+                            .METADATA_KEY_ARTIST
+                    )?.trim().orEmpty()
+                } finally {
+                    runCatching { r.release() }
+                }
+            }.getOrDefault("")
+            runCatching { MusicLibrary.recordPlay(ctx, path, artist) }
+        }.start()
     }
 
     /** ¿Hay música cargada (sonando o en pausa)? Para el mini-reproductor. */
@@ -141,7 +197,7 @@ object MusicEngine {
         // Ecualizador propio en Rust (v0.3.26, corregido en
         // v0.3.27): el procesador va en la cadena de audio de
         // ExoPlayer y recibe el PCM ya decodificado.
-        // OJO, causa raíz del fallo que reportó el usuario en su
+        // OJO, causa raíz del fallo que reportó Kevin en su
         // Motorola (balance al centro, preamp apenas se nota):
         // con la salida float encendida, DefaultAudioSink de
         // Media3 EXCLUYE los procesadores del usuario de la
@@ -195,7 +251,7 @@ object MusicEngine {
                     // que trae la cola completa y avanzará
                     // sola. El fallo queda en el diagnóstico.
                     recordMusicDiagnostic(
-                        "crossfade: reproductor de reserva", error
+                        L.t("crossfade: reproductor de reserva"), error
                     )
                     crossfadeBroken = true
                     if (fading) cancelFade()
@@ -206,7 +262,7 @@ object MusicEngine {
                 }
                 val idx = p.currentMediaItemIndex
                 recordMusicDiagnostic(
-                    "reproducción de música", error
+                    L.t("reproducción de música"), error
                 )
                 // Red de seguridad (v0.3.29): si falló la
                 // ruta con crossfade, reintento automático
@@ -222,12 +278,21 @@ object MusicEngine {
                     return
                 }
                 errorPath = queuePaths.getOrNull(idx)
-                lastError = "No se pudo reproducir " +
-                    "«${queueNames.getOrNull(idx) ?: "esta canción"}»: " +
+                lastError = L.t("No se pudo reproducir ") +
+                    L.t("«{0}»: ", queueNames.getOrNull(idx) ?: L.t("esta canción")) +
                     PlaybackRecoveryRules.causeForCode(
                         error.errorCode
-                    ) + ". Quedó anotado en el diagnóstico " +
-                    "de Ajustes y respaldo."
+                    ) + L.t(". Quedó anotado en el diagnóstico ") +
+                    L.t("de Ajustes y respaldo.")
+                notifyListeners()
+            }
+
+            override fun onMediaItemTransition(
+                mediaItem: MediaItem?, reason: Int
+            ) {
+                if (player !== MusicEngine.player) return
+                recordCurrentPlay()
+                saveQueueNow(force = true)
                 notifyListeners()
             }
 
@@ -274,7 +339,7 @@ object MusicEngine {
         val ctx = appContext ?: return
         val detail = if (error is PlaybackException) {
             RuntimeException(
-                "código ${error.errorCode}: " +
+                L.t("código {0}: ", error.errorCode) +
                     PlaybackRecoveryRules.causeForCode(
                         error.errorCode
                     ),
@@ -306,7 +371,7 @@ object MusicEngine {
             }
         } catch (e: Throwable) {
             recordMusicDiagnostic(
-                "crossfade: crear reproductor de reserva", e
+                L.t("crossfade: crear reproductor de reserva"), e
             )
             crossfadeBroken = true
             null
@@ -315,7 +380,7 @@ object MusicEngine {
 
     /** Fija el orden aleatorio solo si cabe en los items
      *  YA cargados (v0.3.30, causa raíz del diagnóstico de
-     *  el usuario). Nunca lanza: si no cabe o falla, devuelve
+     *  Kevin). Nunca lanza: si no cabe o falla, devuelve
      *  false y la reproducción sigue con el orden propio
      *  de ExoPlayer. */
     private fun applyShuffleOrder(
@@ -334,7 +399,7 @@ object MusicEngine {
             true
         } catch (e: Throwable) {
             recordMusicDiagnostic(
-                "crossfade: orden aleatorio", e
+                L.t("crossfade: orden aleatorio"), e
             )
             false
         }
@@ -384,7 +449,7 @@ object MusicEngine {
             true
         } catch (e: Throwable) {
             recordMusicDiagnostic(
-                "reintento con un solo reproductor", e
+                L.t("reintento con un solo reproductor"), e
             )
             false
         }
@@ -401,7 +466,7 @@ object MusicEngine {
         return try {
             requestAudioFocusInner()
         } catch (e: Throwable) {
-            recordMusicDiagnostic("foco de audio", e)
+            recordMusicDiagnostic(L.t("foco de audio"), e)
             true
         }
     }
@@ -520,6 +585,19 @@ object MusicEngine {
 
     private fun tickCrossfade() {
         val p = player ?: return
+        // v1.1.0: estadísticas de escucha y cola guardada.
+        // El tick corre cada 200 ms mientras hay música.
+        if (p.isPlaying) {
+            listenedTickMs += 200
+            if (listenedTickMs >= 5000) {
+                val ctx = appContext
+                if (ctx != null) runCatching {
+                    MusicLibrary.addListenedMs(ctx, listenedTickMs)
+                }
+                listenedTickMs = 0
+            }
+            saveQueueNow()
+        }
         if (fading && standbyPlayer == null) {
             fading = false
             return
@@ -604,7 +682,7 @@ object MusicEngine {
             preparedNextIndex = nextIndex
         } catch (e: Throwable) {
             recordMusicDiagnostic(
-                "crossfade: preparar empalme", e
+                L.t("crossfade: preparar empalme"), e
             )
             crossfadeBroken = true
             runCatching { incoming.release() }
@@ -639,7 +717,7 @@ object MusicEngine {
             fading = true
             applyVolumes(0f)
         } catch (e: Throwable) {
-            recordMusicDiagnostic("crossfade: iniciar empalme", e)
+            recordMusicDiagnostic(L.t("crossfade: iniciar empalme"), e)
             crossfadeBroken = true
             fading = false
             preparedNextIndex = -1
@@ -762,8 +840,135 @@ object MusicEngine {
         // foco de la misma app se lo quitaba a ExoPlayer
         // y lo pausaba.
         p.playWhenReady = true
+        cancelPauseFade()
+        lastRecordedPath = null
         startService(context)
         startScheduler()
+        recordCurrentPlay()
+        saveQueueNow(force = true)
+        notifyListeners()
+    }
+
+    /** Restaura la cola guardada (v1.1.0) en pausa, en la
+     *  canción y el segundo donde quedó. False si no hay
+     *  cola guardada o ya no existen los archivos. */
+    fun restoreSavedQueue(context: Context): Boolean {
+        if (queuePaths.isNotEmpty()) return false
+        val saved = runCatching {
+            MusicLibrary.loadQueue(context)
+        }.getOrNull() ?: return false
+        val existing = saved.paths.indices.filter {
+            File(saved.paths[it]).isFile
+        }
+        if (existing.isEmpty()) return false
+        val paths = existing.map { saved.paths[it] }
+        val names = existing.map {
+            saved.names.getOrNull(it) ?: File(saved.paths[it]).name
+        }
+        val index = existing.indexOfFirst { it >= saved.index }
+            .let { if (it < 0) paths.lastIndex else it }
+        MusicSession.started = true
+        val p = ensurePlayer(context)
+        duckFactor = VolumeRules.duckFactorAfter(
+            VolumeRules.Event.NEW_QUEUE
+        )
+        cancelFade()
+        queuePaths = paths
+        queueNames = names
+        lastError = null
+        errorPath = null
+        retriedSingle = false
+        queueShuffleSeed =
+            (paths.hashCode().toLong() shl 32) xor
+                System.nanoTime()
+        preparedNextIndex = -1
+        p.setMediaItems(paths.map {
+            MediaItem.fromUri(Uri.fromFile(File(it)))
+        })
+        if (!applyShuffleOrder(p, paths.size)) {
+            crossfadeBroken = true
+        }
+        p.seekTo(index, saved.positionMs.coerceAtLeast(0L))
+        p.prepare()
+        p.volume = duckFactor
+        p.playWhenReady = false
+        startScheduler()
+        notifyListeners()
+        return true
+    }
+
+    /** Reordena la cola arrastrando (v1.1.0): mueve la
+     *  canción de [from] a [to] sin parar la que suena. */
+    fun moveQueueItem(from: Int, to: Int) {
+        val p = player ?: return
+        if (from !in queuePaths.indices ||
+            to !in queuePaths.indices || from == to
+        ) return
+        cancelFade()
+        val paths = queuePaths.toMutableList()
+        val names = queueNames.toMutableList()
+        paths.add(to, paths.removeAt(from))
+        if (from in names.indices) {
+            names.add(to.coerceAtMost(names.lastIndex),
+                names.removeAt(from))
+        }
+        queuePaths = paths
+        queueNames = names
+        runCatching { p.moveMediaItem(from, to) }
+        preparedNextIndex = -1
+        saveQueueNow(force = true)
+        notifyListeners()
+    }
+
+    /** Aleatorio inteligente (v1.1.0): orden que evita el
+     *  mismo artista seguido. Los artistas se leen en
+     *  segundo plano; mientras tanto suena el orden normal
+     *  de ExoPlayer y al llegar se aplica el inteligente. */
+    fun setSmartShuffle(on: Boolean) {
+        val p = player ?: return
+        smartShuffle = on
+        p.shuffleModeEnabled = on
+        if (!on) {
+            notifyListeners()
+            return
+        }
+        val pathsSnapshot = queuePaths
+        val current = currentIndex.coerceAtLeast(0)
+        Thread {
+            val artists = pathsSnapshot.map { path ->
+                runCatching {
+                    val r = android.media.MediaMetadataRetriever()
+                    try {
+                        r.setDataSource(path)
+                        r.extractMetadata(
+                            android.media.MediaMetadataRetriever
+                                .METADATA_KEY_ARTIST
+                        )?.trim().orEmpty()
+                    } finally {
+                        runCatching { r.release() }
+                    }
+                }.getOrDefault("")
+            }
+            handler.post {
+                val playerNow = player ?: return@post
+                if (!smartShuffle ||
+                    queuePaths !== pathsSnapshot
+                ) return@post
+                val order = MusicLibrary.smartShuffleOrder(
+                    artists, current, queueShuffleSeed
+                )
+                if (order.size == playerNow.mediaItemCount &&
+                    order.isNotEmpty()
+                ) {
+                    runCatching {
+                        playerNow.setShuffleOrder(
+                            SmartShuffleOrder(order.toIntArray())
+                        )
+                    }
+                }
+                notifyListeners()
+            }
+        }.start()
         notifyListeners()
     }
 
@@ -776,8 +981,49 @@ object MusicEngine {
         }
     }
 
+    private fun cancelPauseFade() {
+        pauseFadeRunnable?.let { handler.removeCallbacks(it) }
+        pauseFadeRunnable = null
+        pauseFadeStep = 0
+    }
+
+    /** Fundido de volumen en pasos (v1.1.0): bajar al
+     *  pausar y subir al reanudar, sin cortar de golpe.
+     *  Al terminar, [done] deja el volumen completo. */
+    private fun runPauseFade(fadeOut: Boolean, done: () -> Unit) {
+        cancelPauseFade()
+        pauseFadeStep = 0
+        val runnable = object : Runnable {
+            override fun run() {
+                val p = player
+                if (p == null) {
+                    done()
+                    return
+                }
+                pauseFadeStep++
+                val factor = if (fadeOut) {
+                    PauseFadeRules.fadeOutFactor(pauseFadeStep)
+                } else {
+                    PauseFadeRules.fadeInFactor(pauseFadeStep)
+                }
+                if (!fading) p.volume = duckFactor * factor
+                if (pauseFadeStep >= PauseFadeRules.STEPS) {
+                    pauseFadeRunnable = null
+                    done()
+                } else {
+                    handler.postDelayed(
+                        this, PauseFadeRules.STEP_MS
+                    )
+                }
+            }
+        }
+        pauseFadeRunnable = runnable
+        handler.post(runnable)
+    }
+
     fun resume() {
         val p = player ?: return
+        cancelPauseFade()
         if (p.playbackState == Player.STATE_ENDED) p.seekTo(0, 0)
         // Foco manual solo si el que suena nació sin foco
         // propio (tras un empalme); si no, ExoPlayer pide
@@ -798,8 +1044,13 @@ object MusicEngine {
             )
             applyVolumes()
         }
+        // v1.1.0: entra con fundido suave desde silencio.
+        if (!fading) p.volume = 0f
         p.play()
         if (fading) standbyPlayer?.play()
+        if (!fading) {
+            runPauseFade(fadeOut = false) { applyVolumes() }
+        }
         appContext?.let { startService(it) }
         startScheduler()
         notifyListeners()
@@ -810,7 +1061,20 @@ object MusicEngine {
         // dos a volumen parcial; se cancela el empalme,
         // la actual queda a volumen completo y al
         // reanudar el empalme se rehace solo si toca.
+        // v1.1.0: si estaba sonando, primero baja el
+        // volumen con fundido y luego pausa de verdad.
+        val wasPlaying = player?.isPlaying == true
         cancelFade()
+        saveQueueNow(force = true)
+        if (wasPlaying && !fading) {
+            runPauseFade(fadeOut = true) { finishPause() }
+            notifyListeners()
+            return
+        }
+        finishPause()
+    }
+
+    private fun finishPause() {
         pauseBoth()
         duckFactor = VolumeRules.duckFactorAfter(
             VolumeRules.Event.PAUSED
@@ -823,6 +1087,7 @@ object MusicEngine {
     fun next() {
         val p = player ?: return
         // Salto manual: sin crossfade largo, directo.
+        cancelPauseFade()
         cancelFade()
         if (p.hasNextMediaItem()) p.seekToNextMediaItem()
         notifyListeners()
@@ -830,6 +1095,7 @@ object MusicEngine {
 
     fun previous() {
         val p = player ?: return
+        cancelPauseFade()
         cancelFade()
         // Como los reproductores de verdad: si ya avanzó, reinicia
         // la canción; si está al principio, va a la anterior.
@@ -872,6 +1138,8 @@ object MusicEngine {
         abandonAudioFocus()
         queuePaths = emptyList()
         queueNames = emptyList()
+        lastRecordedPath = null
+        runCatching { MusicLibrary.clearQueue(context) }
         lastError = null
         errorPath = null
         runCatching {
@@ -895,7 +1163,7 @@ object MusicEngine {
     fun currentTitle(): String {
         val meta = player?.mediaMetadata
         meta?.title?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
-        val name = queueNames.getOrNull(currentIndex) ?: return "Sin canción"
+        val name = queueNames.getOrNull(currentIndex) ?: return L.t("Sin canción")
         return name.substringBeforeLast('.', name)
     }
 
@@ -939,4 +1207,80 @@ object MusicEngine {
     }
 
     fun currentPath(): String? = queuePaths.getOrNull(currentIndex)
+}
+
+/**
+ * ShuffleOrder de Media3 con el orden inteligente ya
+ * calculado (v1.1.0): siguiente/anterior siguen ese orden
+ * y el crossfade empalma con quien toca según él. Con el
+ * crossfade en 0, la cola de ExoPlayer pasa de canción a
+ * canción sin pausa (gapless), como en discos en vivo.
+ */
+class SmartShuffleOrder(
+    private val order: IntArray
+) : ShuffleOrder {
+    override fun getNextIndex(index: Int): Int =
+        SmartShuffleRules.nextInOrder(order.toList(), index)
+            .let { if (it < 0) C.INDEX_UNSET else it }
+
+    override fun getPreviousIndex(index: Int): Int =
+        SmartShuffleRules.previousInOrder(order.toList(), index)
+            .let { if (it < 0) C.INDEX_UNSET else it }
+
+    override fun getLastIndex(): Int =
+        order.lastOrNull() ?: C.INDEX_UNSET
+
+    override fun getFirstIndex(): Int =
+        order.firstOrNull() ?: C.INDEX_UNSET
+
+    override fun cloneAndInsert(
+        insertionIndex: Int, insertionCount: Int
+    ): ShuffleOrder {
+        // Pluma no inserta en la cola sonando; si Media3 lo
+        // pide, los nuevos entran al final del orden.
+        val shifted = order.map {
+            if (it >= insertionIndex) it + insertionCount else it
+        }
+        val added = (insertionIndex until
+            insertionIndex + insertionCount).toList()
+        return SmartShuffleOrder((shifted + added).toIntArray())
+    }
+
+    override fun cloneAndRemove(
+        indexFrom: Int, indexToExclusive: Int
+    ): ShuffleOrder {
+        val kept = order.filter {
+            it < indexFrom || it >= indexToExclusive
+        }.map {
+            if (it >= indexToExclusive) {
+                it - (indexToExclusive - indexFrom)
+            } else it
+        }
+        return SmartShuffleOrder(kept.toIntArray())
+    }
+
+    override fun cloneAndMove(
+        indexFrom: Int, indexToExclusive: Int, newIndexFrom: Int
+    ): ShuffleOrder {
+        // Reordenar la cola arrastrando (v1.1.0) mueve un
+        // solo elemento: el orden inteligente sigue a cada
+        // canción a su nueva posición.
+        if (indexToExclusive - indexFrom != 1) return this
+        val moved = indexFrom
+        val target = newIndexFrom
+        fun remap(i: Int): Int = when {
+            i == moved -> target
+            moved < target && i in (moved + 1)..target -> i - 1
+            target < moved && i in target until moved -> i + 1
+            else -> i
+        }
+        return SmartShuffleOrder(
+            order.map { remap(it) }.toIntArray()
+        )
+    }
+
+    override fun cloneAndClear(): ShuffleOrder =
+        SmartShuffleOrder(IntArray(0))
+
+    override fun getLength(): Int = order.size
 }

@@ -6,7 +6,9 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -64,12 +66,12 @@ private fun MainActivity.toggleFavorite(item: Item) {
             added
         }
         toast(
-            if (nowFav) "Marcado como favorito"
-            else "Quitado de favoritos"
+            if (nowFav) L.t("Marcado como favorito")
+            else L.t("Quitado de favoritos")
         )
         render()
     } catch (e: Throwable) {
-        toast("No se pudo guardar el favorito")
+        toast(L.t("No se pudo guardar el favorito"))
     }
 }
 
@@ -121,6 +123,182 @@ private fun MainActivity.remapFavorites(oldPath: String, newPath: String) {
     }
 }
 
+// ---------- Etiquetas de colores (v1.0.6) ----------
+
+internal fun MainActivity.tagColorFor(item: Item): TagColor? =
+    synchronized(tagsLock) { TagRules.color(tags[item.path]) }
+
+private fun MainActivity.setTag(item: Item, colorId: String?) {
+    try {
+        synchronized(tagsLock) {
+            if (colorId == null) tags.remove(item.path)
+            else tags[item.path] = colorId
+            Tags.save(this, tags.toMap())
+        }
+        val color = TagRules.color(colorId)
+        toast(
+            if (color != null) L.t("Etiqueta {0} puesta", L.t(color.label.lowercase()))
+            else L.t("Etiqueta quitada")
+        )
+        render()
+    } catch (e: Throwable) {
+        toast(L.t("No se pudo guardar la etiqueta"))
+    }
+}
+
+/** Hoja promo para elegir color: punto grande de cada color,
+ *  el actual con check, y «Quitar etiqueta» si ya tiene. */
+private fun MainActivity.showTagSheet(item: Item) {
+    val ppal = promoPalette(this)
+    val current = tagColorFor(item)
+    val (dialog, sheet) = plumaBottomSheet()
+    sheet.addView(TextView(this).apply {
+        text = L.t("Etiqueta")
+        textSize = 19f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(ppal.text)
+    })
+    sheet.addView(TextView(this).apply {
+        text = item.name
+        textSize = 13.5f
+        setTextColor(ppal.muted)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        setPadding(0, dp(3), 0, dp(14))
+    })
+    val row = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    TAG_COLORS.forEach { color ->
+        val cell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setPadding(dp(2), dp(8), dp(2), dp(8))
+            isClickable = true
+            isFocusable = true
+            contentDescription = L.t("Etiqueta {0}", L.t(color.label.lowercase())) +
+                if (current?.id == color.id) L.t(", actual") else ""
+            setOnClickListener {
+                dialog.dismiss()
+                setTag(item, color.id)
+            }
+        }
+        val dot = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            background = android.graphics.drawable.GradientDrawable()
+                .apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(color.argb)
+                    if (current?.id == color.id) setStroke(
+                        dp(3).coerceAtLeast(1), ppal.text
+                    )
+                }
+        }
+        if (current?.id == color.id) {
+            dot.addView(PromoIconView(
+                this, PromoIcon.CHECK, Color.WHITE
+            ).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(24), dp(24))
+                    .apply { gravity = Gravity.CENTER }
+            })
+        }
+        cell.addView(dot)
+        cell.addView(TextView(this).apply {
+            text = L.t(color.label)
+            textSize = 12f
+            setTextColor(ppal.text)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        })
+        row.addView(cell)
+    }
+    sheet.addView(row)
+    if (current != null) {
+        sheet.addView(TextView(this).apply {
+            text = L.t("Quitar etiqueta")
+            textSize = 16f
+            setTextColor(Color.rgb(248, 113, 113))
+            gravity = Gravity.CENTER
+            minHeight = dp(52)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            isClickable = true
+            isFocusable = true
+            contentDescription = L.t("Quitar etiqueta")
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                dialog.dismiss()
+                setTag(item, null)
+            }
+        })
+    }
+    dialog.show()
+}
+
+/** Limpieza automática: marcas cuyo archivo o carpeta ya no
+ *  existe se quitan solas al cargar (solo la marca). Lo que
+ *  está en la papelera conserva su ruta original, así que
+ *  no se poda: al restaurar la etiqueta sigue. */
+internal fun MainActivity.pruneTagsAsync() {
+    val marked = synchronized(tagsLock) { tags.keys.toList() }
+    if (marked.isEmpty()) return
+    bg.execute {
+        // Lo que está en la papelera no se poda: su ruta
+        // original no existe ahora, pero al restaurar la
+        // etiqueta debe seguir ahí.
+        val inTrash = trashOriginalPaths()
+        val existing = marked.filter { path ->
+            File(path).exists() || inTrash.any {
+                path == it || path.startsWith("$it/")
+            }
+        }
+        if (existing.size != marked.size) {
+            synchronized(tagsLock) {
+                tags.keys.retainAll(existing.toSet())
+                Tags.save(this, tags.toMap())
+            }
+            runOnUiThread {
+                val top = stack.last()
+                if (picker == null && selection.isEmpty() &&
+                    (top.kind == Kind.HOME || top.kind == Kind.TAGS)
+                ) render()
+            }
+        }
+    }
+}
+
+/** Renombrar/mover conserva la etiqueta, como el favorito. */
+internal fun MainActivity.remapTags(oldPath: String, newPath: String) {
+    if (oldPath == newPath) return
+    synchronized(tagsLock) {
+        val updated = TagRules.remap(tags, oldPath, newPath)
+        if (updated != tags) {
+            tags.clear()
+            tags.putAll(updated)
+            Tags.save(this, tags.toMap())
+        }
+    }
+}
+
+/** Borrar para siempre limpia la marca de lo borrado. */
+private fun MainActivity.clearTagsFor(paths: Collection<String>) {
+    if (paths.isEmpty()) return
+    synchronized(tagsLock) {
+        val updated = TagRules.removePaths(tags, paths)
+        if (updated.size != tags.size) {
+            tags.clear()
+            tags.putAll(updated)
+            Tags.save(this, tags.toMap())
+        }
+    }
+}
+
 internal fun MainActivity.selectionHeader(): View {
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -132,9 +310,9 @@ internal fun MainActivity.selectionHeader(): View {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
-    row.addView(headerButton(PromoIcon.CLOSE, "Cerrar selección") { selection.clear(); render() })
+    row.addView(headerButton(PromoIcon.CLOSE, L.t("Cerrar selección")) { selection.clear(); render() })
     row.addView(TextView(this).apply {
-        text = "${selection.size} seleccionado(s)"
+        text = L.t("{0} seleccionado(s)", selection.size)
         selectionTitleView = this
         textSize = 18f
         typeface = Typeface.DEFAULT_BOLD
@@ -149,7 +327,8 @@ internal fun MainActivity.selectionHeader(): View {
     fun action(label: String, fn: () -> Unit) {
         // v1.0.2: icono dibujado turquesa junto a la etiqueta,
         // mismo estilo que el menú de archivo.
-        val danger = label.startsWith("Borrar")
+        val danger = label.startsWith("Borrar") ||
+            label.startsWith("Delete")
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -176,19 +355,22 @@ internal fun MainActivity.selectionHeader(): View {
         })
         actions.addView(row)
     }
-    action("Compartir") { shareFiles(this, selected) }
+    action(L.t("Compartir")) { shareFiles(this, selected) }
     if (stack.last().kind != Kind.TRASH) {
-        action("Comprimir") { showCompressDialog(selected) }
+        action(L.t("Comprimir")) { showCompressDialog(selected) }
     }
-    action("Copiar") { picker = true to selected; pickerPath = rootPath; render() }
-    action("Mover") { picker = false to selected; pickerPath = rootPath; render() }
-    if (selected.size == 1) action("Renombrar") { showRenameDialog(selected[0]) }
-    if (selected.size == 1) action("Detalles") { showDetails(selected[0]) }
+    action(L.t("Copiar")) { picker = true to selected; pickerPath = rootPath; render() }
+    action(L.t("Mover")) { picker = false to selected; pickerPath = rootPath; render() }
+    if (selected.size == 1) action(L.t("Renombrar")) { showRenameDialog(selected[0]) }
+    if (selected.size >= 2 && stack.last().kind != Kind.TRASH) {
+        action(L.t("Renombrar en lote")) { showBatchRenameSheet(selected) }
+    }
+    if (selected.size == 1) action(L.t("Detalles")) { showDetails(selected[0]) }
     if (stack.last().kind == Kind.TRASH) {
-        action("Restaurar") { restoreSelected(selected) }
-        action("Borrar ya") { confirmPermanentDelete(selected) }
+        action(L.t("Restaurar")) { restoreSelected(selected) }
+        action(L.t("Borrar ya")) { confirmPermanentDelete(selected) }
     } else {
-        action("Borrar") { trashSelected(selected) }
+        action(L.t("Borrar")) { trashSelected(selected) }
     }
     bar.addView(HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false
@@ -198,7 +380,7 @@ internal fun MainActivity.selectionHeader(): View {
 }
 
 /**
- * Instalar un APK tocado por el autor (v0.2.1): abre el instalador
+ * Instalar un APK tocado por Kevin (v0.2.1): abre el instalador
  * del sistema. Android exige además que Pluma Files tenga
  * permitido «instalar apps desconocidas»; si falta, se guía en
  * español a Ajustes y al volver se reintenta solo.
@@ -206,9 +388,9 @@ internal fun MainActivity.selectionHeader(): View {
 internal fun MainActivity.installApk(item: Item) {
     if (!item.file.isFile || item.file.length() == 0L) {
         showErrors(
-            "No se puede instalar",
-            listOf("«${item.name}» ya no está o está vacío. " +
-                "Actualiza la lista y vuelve a intentarlo.")
+            L.t("No se puede instalar"),
+            listOf(L.t("«{0}» ya no está o está vacío. ", item.name) +
+                L.t("Actualiza la lista y vuelve a intentarlo."))
         )
         return
     }
@@ -223,29 +405,29 @@ internal fun MainActivity.installApk(item: Item) {
     }
     if (info == null) {
         showErrors(
-            "APK dañado o no válido",
-            listOf("Android no reconoce «${item.name}» como una " +
-                "aplicación instalable. Puede estar incompleto o " +
-                "dañado; vuelve a descargarlo o copiarlo.")
+            L.t("APK dañado o no válido"),
+            listOf(L.t("Android no reconoce «{0}» como una ", item.name) +
+                L.t("aplicación instalable. Puede estar incompleto o ") +
+                L.t("dañado; vuelve a descargarlo o copiarlo."))
         )
         return
     }
     if (!packageManager.canRequestPackageInstalls()) {
         pendingInstall = item
         AlertDialog.Builder(this)
-            .setTitle("Permitir instalar desde Pluma Files")
+            .setTitle(L.t("Permitir instalar desde Pluma Files"))
             .setMessage(
-                "Para instalar «${item.name}», Android necesita que " +
-                    "permitas a Pluma Files instalar aplicaciones.\n\n" +
-                    "Al tocar «Ir a Ajustes» se abre la pantalla de " +
-                    "Android para esta app: activa «Permitir desde " +
-                    "esta fuente» y regresa. El instalador se abrirá " +
-                    "solo, sin que tengas que tocar el APK otra vez.\n\n" +
-                    "Pluma Files solo abre el instalador con el APK " +
-                    "que tú toques; no instala nada por su cuenta."
+                L.t("Para instalar «{0}», Android necesita que ", item.name) +
+                    L.t("permitas a Pluma Files instalar aplicaciones.\n\n") +
+                    L.t("Al tocar «Ir a Ajustes» se abre la pantalla de ") +
+                    L.t("Android para esta app: activa «Permitir desde ") +
+                    L.t("esta fuente» y regresa. El instalador se abrirá ") +
+                    L.t("solo, sin que tengas que tocar el APK otra vez.\n\n") +
+                    L.t("Pluma Files solo abre el instalador con el APK ") +
+                    L.t("que tú toques; no instala nada por su cuenta.")
             )
-            .setNegativeButton("Cancelar") { _, _ -> pendingInstall = null }
-            .setPositiveButton("Ir a Ajustes") { _, _ ->
+            .setNegativeButton(L.t("Cancelar")) { _, _ -> pendingInstall = null }
+            .setPositiveButton(L.t("Ir a Ajustes")) { _, _ ->
                 awaitingInstallPermission = true
                 try {
                     startActivity(
@@ -257,9 +439,9 @@ internal fun MainActivity.installApk(item: Item) {
                 } catch (e: Exception) {
                     awaitingInstallPermission = false
                     pendingInstall = null
-                    toast("No se pudieron abrir los Ajustes. Busca " +
-                        "«Instalar apps desconocidas» en Ajustes > " +
-                        "Aplicaciones > Pluma Files.")
+                    toast(L.t("No se pudieron abrir los Ajustes. Busca ") +
+                        L.t("«Instalar apps desconocidas» en Ajustes > ") +
+                        L.t("Aplicaciones > Pluma Files."))
                 }
             }
             .show()
@@ -281,9 +463,9 @@ internal fun MainActivity.launchInstaller(item: Item) {
         startActivity(intent)
     } catch (e: android.content.ActivityNotFoundException) {
         showErrors(
-            "Sin instalador",
-            listOf("Este teléfono no tiene un instalador de " +
-                "aplicaciones disponible para abrir «${item.name}».")
+            L.t("Sin instalador"),
+            listOf(L.t("Este teléfono no tiene un instalador de ") +
+                L.t("aplicaciones disponible para abrir «{0}».", item.name))
         )
     } catch (e: SecurityException) {
         // El permiso se revocó entre la comprobación y el intento:
@@ -291,10 +473,10 @@ internal fun MainActivity.launchInstaller(item: Item) {
         installApk(item)
     } catch (e: Exception) {
         showErrors(
-            "No se pudo abrir el instalador",
-            listOf("Android no pudo abrir el instalador para " +
-                "«${item.name}». Si el archivo está en una carpeta " +
-                "protegida, cópialo a Descargas e inténtalo ahí.")
+            L.t("No se pudo abrir el instalador"),
+            listOf(L.t("Android no pudo abrir el instalador para ") +
+                L.t("«{0}». Si el archivo está en una carpeta ", item.name) +
+                L.t("protegida, cópialo a Descargas e inténtalo ahí."))
         )
     }
 }
@@ -367,7 +549,7 @@ internal fun MainActivity.pickerFooter(): View {
     }
     if (pickerPath != rootPath) {
         bar.addView(Button(this).apply {
-            text = "Subir"
+            text = L.t("Subir")
             setOnClickListener {
                 pickerPath = File(pickerPath).parent ?: rootPath
                 render()
@@ -375,12 +557,12 @@ internal fun MainActivity.pickerFooter(): View {
         })
     }
     bar.addView(Button(this).apply {
-        text = "Nueva carpeta"
+        text = L.t("Nueva carpeta")
         setOnClickListener { showCreateFolderDialog(pickerPath) { render() } }
     })
     bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
     bar.addView(Button(this).apply {
-        text = "Cancelar"
+        text = L.t("Cancelar")
         setOnClickListener {
             if (compressPicker != null) cancelCompressPicker()
             else { picker = null; render() }
@@ -388,9 +570,9 @@ internal fun MainActivity.pickerFooter(): View {
     })
     bar.addView(Button(this).apply {
         text = when {
-            compressPicker != null -> "Guardar aquí"
-            picker!!.first -> "Pegar aquí"
-            else -> "Mover aquí"
+            compressPicker != null -> L.t("Guardar aquí")
+            picker!!.first -> L.t("Pegar aquí")
+            else -> L.t("Mover aquí")
         }
         setOnClickListener {
             val pending = compressPicker
@@ -421,7 +603,7 @@ internal fun MainActivity.pickerFooter(): View {
  * Aviso de espacio libre (v0.3.34, punto 7): cifras en
  * español y no se empieza a medias. [onContinue] solo se
  * pasa cuando el tamaño es una estimación por arriba
- * (comprimir): ahí el autor puede intentar de todos modos.
+ * (comprimir): ahí Kevin puede intentar de todos modos.
  */
 internal fun MainActivity.showNotEnoughSpace(
     action: String, neededBytes: Long, freeBytes: Long,
@@ -429,26 +611,26 @@ internal fun MainActivity.showNotEnoughSpace(
 ) {
     val falta = humanSize(SpaceRules.missingBytes(neededBytes, freeBytes))
     AlertDialog.Builder(this)
-        .setTitle("No hay espacio suficiente")
+        .setTitle(L.t("No hay espacio suficiente"))
         .setMessage(
             (if (estimate)
-                "Para $action puede hacer falta hasta " +
-                    "${humanSize(neededBytes)} y solo quedan " +
-                    "${humanSize(freeBytes)} libres. " +
-                    "El ZIP suele ocupar menos que el original."
+                L.t("Para {0} puede hacer falta hasta ", action) +
+                    L.t("{0} y solo quedan ", humanSize(neededBytes)) +
+                    L.t("{0} libres. ", humanSize(freeBytes)) +
+                    L.t("El ZIP suele ocupar menos que el original.")
             else
-                "Para $action hacen falta ${humanSize(neededBytes)} " +
-                    "y solo quedan ${humanSize(freeBytes)} libres. " +
-                    "Libera al menos $falta y vuelve a intentarlo.")
+                L.t("Para {0} hacen falta {1} ", action, humanSize(neededBytes)) +
+                    L.t("y solo quedan {0} libres. ", humanSize(freeBytes)) +
+                    L.t("Libera al menos {0} y vuelve a intentarlo.", falta))
         )
-        .setNegativeButton("Cancelar", null)
+        .setNegativeButton(L.t("Cancelar"), null)
         .apply {
             if (onContinue != null) {
-                setPositiveButton("Intentar de todos modos") { _, _ ->
+                setPositiveButton(L.t("Intentar de todos modos")) { _, _ ->
                     onContinue()
                 }
             } else {
-                setPositiveButton("Entendido", null)
+                setPositiveButton(L.t("Entendido"), null)
             }
         }
         .show()
@@ -469,7 +651,7 @@ private fun sameDevice(a: String, b: String): Boolean = try {
 private fun MainActivity.runCopyMove(isCopy: Boolean, selected: List<Item>, dest: String) {
     // Espacio libre antes de empezar (v0.3.34): copiar
     // siempre; mover solo si cruza de volumen.
-    val checking = progressDialog("Calculando tamaño…")
+    val checking = progressDialog(L.t("Calculando tamaño…"))
     bg.execute {
         val needsCheck = isCopy || SpaceRules.moveNeedsSpace(
             selected.firstOrNull()?.let { sameDevice(it.path, dest) } ?: false
@@ -483,7 +665,7 @@ private fun MainActivity.runCopyMove(isCopy: Boolean, selected: List<Item>, dest
                 !SpaceRules.fits(needed, free)
             ) {
                 showNotEnoughSpace(
-                    if (isCopy) "copiar" else "mover", needed, free
+                    if (isCopy) L.t("copiar") else L.t("mover"), needed, free
                 )
             } else {
                 runCopyMoveChecked(isCopy, selected, dest)
@@ -494,7 +676,7 @@ private fun MainActivity.runCopyMove(isCopy: Boolean, selected: List<Item>, dest
 
 private fun MainActivity.runCopyMoveChecked(isCopy: Boolean, selected: List<Item>, dest: String) {
     val dialog = progressDialog(
-        if (isCopy) "Copiando ${selected.size} elemento(s)…" else "Moviendo ${selected.size} elemento(s)…"
+        if (isCopy) L.t("Copiando {0} elemento(s)…", selected.size) else L.t("Moviendo {0} elemento(s)…", selected.size)
     )
     // Al mover, el favorito sigue al archivo (v0.3.1): se
     // calcula el destino único igual que el motor Rust
@@ -529,8 +711,10 @@ private fun MainActivity.runCopyMoveChecked(isCopy: Boolean, selected: List<Item
         else moveItems(selected.map { it.path }, dest)
         if (!isCopy) {
             moveTargets.forEach { (old, new) ->
-                if (old != new && !File(old).exists() && File(new).exists())
+                if (old != new && !File(old).exists() && File(new).exists()) {
                     remapFavorites(old, new)
+                    remapTags(old, new)
+                }
             }
         }
         runOnUiThread {
@@ -538,12 +722,12 @@ private fun MainActivity.runCopyMoveChecked(isCopy: Boolean, selected: List<Item
             selection.clear()
             invalidateScan()
             render()
-            val verb = if (isCopy) "copiado(s)" else "movido(s)"
+            val verb = if (isCopy) L.t("copiado(s)") else L.t("movido(s)")
             if (RustSafe.int(result.failed) == 0) {
-                toast("${RustSafe.count(result.succeeded)} elemento(s) $verb")
+                toast(L.t("{0} elemento(s) {1}", RustSafe.count(result.succeeded), verb))
             } else {
                 showErrors(
-                    "${RustSafe.count(result.succeeded)} $verb, ${RustSafe.count(result.failed)} con error",
+                    L.t("{0} {1}, {2} con error", RustSafe.count(result.succeeded), verb, RustSafe.count(result.failed)),
                     result.errors
                 )
             }
@@ -552,7 +736,7 @@ private fun MainActivity.runCopyMoveChecked(isCopy: Boolean, selected: List<Item
 }
 
 private fun MainActivity.trashSelected(selected: List<Item>) {
-    val dialog = progressDialog("Moviendo a la papelera…")
+    val dialog = progressDialog(L.t("Moviendo a la papelera…"))
     bg.execute {
         val result = trashItems(selected.map { it.path }, trashPath)
         runOnUiThread {
@@ -564,12 +748,12 @@ private fun MainActivity.trashSelected(selected: List<Item>) {
             invalidateScan()
             render()
             if (result.records.isNotEmpty()) {
-                showUndo("${result.records.size} elemento(s) en la papelera") {
+                showUndo(L.t("{0} elemento(s) en la papelera", result.records.size)) {
                     undoTrash(result.records)
                 }
             }
             if (RustSafe.int(result.failed) > 0) {
-                showErrors("Algunos no se pudieron borrar", result.errors)
+                showErrors(L.t("Algunos no se pudieron borrar"), result.errors)
             }
         }
     }
@@ -586,8 +770,8 @@ internal fun MainActivity.undoTrash(
             after?.invoke()
             render()
             toast(
-                if (RustSafe.int(result.failed) == 0) "Restaurado"
-                else "No se pudo restaurar todo"
+                if (RustSafe.int(result.failed) == 0) L.t("Restaurado")
+                else L.t("No se pudo restaurar todo")
             )
         }
     }
@@ -599,7 +783,7 @@ private fun MainActivity.restoreSelected(selected: List<Item>) {
             ?: File(File(rootPath, "Download"), item.name).path
         TrashRecord(original, item.path)
     }
-    val dialog = progressDialog("Restaurando…")
+    val dialog = progressDialog(L.t("Restaurando…"))
     bg.execute {
         val result = restoreItems(records)
         runOnUiThread {
@@ -608,31 +792,37 @@ private fun MainActivity.restoreSelected(selected: List<Item>) {
             selected.forEach { trashIndexRemove(it.name) }
             invalidateScan()
             render()
-            if (RustSafe.int(result.failed) == 0) toast("${RustSafe.count(result.succeeded)} restaurado(s)")
-            else showErrors("Algunos no se pudieron restaurar", result.errors)
+            if (RustSafe.int(result.failed) == 0) toast(L.t("{0} restaurado(s)", RustSafe.count(result.succeeded)))
+            else showErrors(L.t("Algunos no se pudieron restaurar"), result.errors)
         }
     }
 }
 
 private fun MainActivity.confirmPermanentDelete(selected: List<Item>) {
     AlertDialog.Builder(this)
-        .setTitle("¿Borrar para siempre?")
+        .setTitle(L.t("¿Borrar para siempre?"))
         .setMessage(
-            "Se borrarán ${selected.size} elemento(s) de la papelera " +
-                "y ya no se podrán recuperar."
+            L.t("Se borrarán {0} elemento(s) de la papelera ", selected.size) +
+                L.t("y ya no se podrán recuperar.")
         )
-        .setNegativeButton("Cancelar", null)
-        .setPositiveButton("Borrar para siempre") { _, _ ->
-            val dialog = progressDialog("Borrando…")
+        .setNegativeButton(L.t("Cancelar"), null)
+        .setPositiveButton(L.t("Borrar para siempre")) { _, _ ->
+            // La etiqueta vive en la ruta original, no en la
+            // de la papelera: se captura antes de borrar.
+            val originals = selected.map {
+                trashOriginal(it.name) ?: it.path
+            }
+            val dialog = progressDialog(L.t("Borrando…"))
             bg.execute {
                 val result = deletePermanent(selected.map { it.path })
+                clearTagsFor(originals)
                 runOnUiThread {
                     dialog.dismiss()
                     selection.clear()
                     selected.forEach { trashIndexRemove(it.name) }
                     invalidateScan()
                     render()
-                    toast("${RustSafe.count(result.succeeded)} borrado(s) para siempre")
+                    toast(L.t("{0} borrado(s) para siempre", RustSafe.count(result.succeeded)))
                 }
             }
         }
@@ -642,14 +832,14 @@ private fun MainActivity.confirmPermanentDelete(selected: List<Item>) {
 internal fun MainActivity.confirmEmptyTrash() {
     val count = items.size
     if (count == 0) {
-        toast("La papelera ya está vacía")
+        toast(L.t("La papelera ya está vacía"))
         return
     }
     AlertDialog.Builder(this)
-        .setTitle("¿Vaciar la papelera?")
-        .setMessage("Se borrarán para siempre los $count elemento(s) de la papelera.")
-        .setNegativeButton("Cancelar", null)
-        .setPositiveButton("Vaciar") { _, _ ->
+        .setTitle(L.t("¿Vaciar la papelera?"))
+        .setMessage(L.t("Se borrarán para siempre los {0} elemento(s) de la papelera.", count))
+        .setNegativeButton(L.t("Cancelar"), null)
+        .setPositiveButton(L.t("Vaciar")) { _, _ ->
             confirmPermanentDelete(items)
         }
         .show()
@@ -676,7 +866,7 @@ internal fun MainActivity.showUndo(text: String, action: () -> Unit) {
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     })
     bar.addView(TextView(this).apply {
-        this.text = "DESHACER"
+        this.text = L.t("DESHACER")
         textSize = 14.5f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.rgb(94, 234, 212))
@@ -700,9 +890,9 @@ internal fun MainActivity.showUndo(text: String, action: () -> Unit) {
 
 internal fun MainActivity.showErrors(title: String, errors: List<String>) {
     AlertDialog.Builder(this)
-        .setTitle(title)
-        .setMessage(errors.joinToString("\n"))
-        .setPositiveButton("Entendido", null)
+        .setTitle(L.t(title))
+        .setMessage(errors.joinToString("\n") { L.t(it) })
+        .setPositiveButton(L.t("Entendido"), null)
         .show()
 }
 
@@ -735,6 +925,18 @@ private fun MainActivity.trashIndexRemove(trashedName: String) {
     val index = trashIndex()
     index.remove(trashedName)
     trashIndexFile().writeText(index.toString())
+}
+
+internal fun MainActivity.trashOriginalPaths(): Set<String> {
+    val index = trashIndex()
+    val result = mutableSetOf<String>()
+    val keys = index.keys()
+    while (keys.hasNext()) {
+        index.optJSONObject(keys.next())
+            ?.optString("original")?.ifEmpty { null }
+            ?.let { result.add(it) }
+    }
+    return result
 }
 
 private fun MainActivity.trashOriginal(trashedName: String): String? =
@@ -791,18 +993,18 @@ internal fun MainActivity.showItemMenu(item: Item) {
     val options = mutableListOf<Pair<String, () -> Unit>>()
     options.add(
         (when {
-            !item.isDir && item.extension == "apk" -> "Instalar"
-            !item.isDir && item.extension in VIDEO_EXTS -> "Reproducir aquí"
-            !item.isDir && item.extension in AUDIO_EXTS -> "Reproducir aquí"
-            !item.isDir && item.extension in IMAGE_EXTS -> "Ver aquí"
+            !item.isDir && item.extension == "apk" -> L.t("Instalar")
+            !item.isDir && item.extension in VIDEO_EXTS -> L.t("Reproducir aquí")
+            !item.isDir && item.extension in AUDIO_EXTS -> L.t("Reproducir aquí")
+            !item.isDir && item.extension in IMAGE_EXTS -> L.t("Ver aquí")
             !item.isDir && (item.extension == "pdf" || isOfficeFile(item) ||
-                isTextFile(item)) -> "Leer aquí"
-            else -> "Abrir"
+                isEpubFile(item) || isTextFile(item)) -> L.t("Leer aquí")
+            else -> L.t("Abrir")
         }) to { openItem(item, stack.last()) }
     )
     if (!item.isDir && item.extension in IMAGE_EXTS &&
         item.extension != "svg" && item.extension != "ico") {
-        options.add("Editar aquí" to {
+        options.add(L.t("Editar aquí") to {
             val intent = Intent(this, ImageEditorActivity::class.java).apply {
                 putExtra("path", item.path)
                 putExtra("name", item.name)
@@ -810,38 +1012,104 @@ internal fun MainActivity.showItemMenu(item: Item) {
             try {
                 startActivity(intent)
             } catch (e: Throwable) {
-                toast("No se pudo abrir el editor de imágenes")
+                toast(L.t("No se pudo abrir el editor de imágenes"))
             }
         })
     }
     if (!item.isDir && (item.extension in VIDEO_EXTS ||
             item.extension in AUDIO_EXTS ||
             item.extension in IMAGE_EXTS || item.extension == "pdf" ||
-            isOfficeFile(item) || isTextFile(item))) {
-        options.add("Abrir con otra app" to { openFile(this, item) })
+            isOfficeFile(item) || isEpubFile(item) ||
+            isTextFile(item))) {
+        options.add(L.t("Abrir con otra app") to { openFile(this, item) })
     }
     if (!item.isDir && item.extension in setOf("zip", "rar", "7z")) {
-        options.add("Extraer aquí" to { extractArchiveUi(item, newFolder = false) })
-        options.add("Extraer en carpeta nueva" to {
+        options.add(L.t("Extraer aquí") to { extractArchiveUi(item, newFolder = false) })
+        options.add(L.t("Extraer en carpeta nueva") to {
             extractArchiveUi(item, newFolder = true)
         })
     }
     if (!item.isDir) {
         options.add(
-            (if (isFavorite(item)) "Quitar de favoritos"
-            else "Marcar como favorito") to { toggleFavorite(item) }
+            (if (isFavorite(item)) L.t("Quitar de favoritos")
+            else L.t("Marcar como favorito")) to { toggleFavorite(item) }
         )
     }
-    options.add("Compartir" to { shareFiles(this, listOf(item)) })
-    options.add("Comprimir en ZIP" to { showCompressDialog(listOf(item)) })
-    options.add("Copiar" to { picker = true to listOf(item); pickerPath = rootPath; render() })
-    options.add("Mover" to { picker = false to listOf(item); pickerPath = rootPath; render() })
-    options.add("Renombrar" to { showRenameDialog(item) })
-    options.add("Detalles" to { showDetails(item) })
-    options.add("Borrar (a la papelera)" to { trashSelected(listOf(item)) })
+    val tag = tagColorFor(item)
+    options.add(
+        (if (tag != null) L.t("Etiqueta: {0}", L.t(tag.label)) else L.t("Etiqueta")) to {
+            showTagSheet(item)
+        }
+    )
+    // v1.1.0: canción a favoritas o a una lista propia.
+    if (!item.isDir && item.extension in AUDIO_EXTS) {
+        val songFav = MusicLibrary.isSongFavorite(this, item.path)
+        options.add(
+            (if (songFav) L.t("Quitar de favoritas")
+            else L.t("Canción favorita")) to {
+                MusicLibrary.toggleSongFavorite(this, item.path)
+                toast(
+                    if (songFav) L.t("Quitada de favoritas")
+                    else L.t("Añadida a favoritas")
+                )
+            }
+        )
+        options.add(L.t("Añadir a una lista") to {
+            showAddSongToPlaylist(item)
+        })
+    }
+    // v1.1.0: bloquear carpeta con huella y acceso rápido
+    // en la pantalla de inicio del teléfono.
+    if (item.isDir) {
+        val locked = FolderLock.isLocked(this, item.path)
+        options.add(
+            (if (locked) L.t("Quitar bloqueo con huella")
+            else L.t("Bloquear con huella")) to {
+                if (locked) {
+                    FolderLock.setLocked(this, item.path, false)
+                    toast(L.t("Carpeta desbloqueada"))
+                } else if (!FolderLock.canAuthenticate(this)) {
+                    toast(
+                        L.t("Este teléfono no tiene huella ") +
+                            L.t("ni PIN para bloquear carpetas.")
+                    )
+                } else {
+                    FolderLock.authenticate(
+                        this, L.t("Bloquear carpeta"), item.name
+                    ) { ok ->
+                        if (ok) {
+                            FolderLock.setLocked(
+                                this, item.path, true
+                            )
+                            FolderLock.markUnlocked(item.path)
+                            toast(
+                                L.t("Carpeta bloqueada con huella")
+                            )
+                        }
+                    }
+                }
+            }
+        )
+        options.add(L.t("Acceso rápido en inicio") to {
+            val ok = PlumaShortcuts.pinFolderShortcut(
+                this, item.path, item.name
+            )
+            toast(
+                if (ok) L.t("Sigue las instrucciones del teléfono para poner el acceso")
+                else L.t("Este lanzador no permite accesos rápidos")
+            )
+        })
+    }
+    options.add(L.t("Compartir") to { shareFiles(this, listOf(item)) })
+    options.add(L.t("Comprimir en ZIP") to { showCompressDialog(listOf(item)) })
+    options.add(L.t("Copiar") to { picker = true to listOf(item); pickerPath = rootPath; render() })
+    options.add(L.t("Mover") to { picker = false to listOf(item); pickerPath = rootPath; render() })
+    options.add(L.t("Renombrar") to { showRenameDialog(item) })
+    options.add(L.t("Detalles") to { showDetails(item) })
+    options.add(L.t("Borrar (a la papelera)") to { trashSelected(listOf(item)) })
     showPlumaMenu(
         title = item.name,
-        subtitle = if (item.isDir) "Carpeta"
+        subtitle = if (item.isDir) L.t("Carpeta")
             else humanSize(item.sizeBytes),
         thumbnail = menuThumbnail(item),
         fallbackIcon = menuFallbackIcon(item),
@@ -853,14 +1121,14 @@ internal fun MainActivity.showTrashItemMenu(item: Item) {
     val original = trashOriginal(item.name)
     showPlumaMenu(
         title = item.name,
-        subtitle = if (original != null) "Estaba en: $original"
-            else "Se restaurará a Descargas",
+        subtitle = if (original != null) L.t("Estaba en: {0}", original)
+            else L.t("Se restaurará a Descargas"),
         thumbnail = menuThumbnail(item),
         fallbackIcon = menuFallbackIcon(item),
         options = listOf(
-            "Restaurar" to { restoreSelected(listOf(item)) },
-            "Detalles" to { showDetails(item) },
-            "Borrar para siempre" to { confirmPermanentDelete(listOf(item)) }
+            L.t("Restaurar") to { restoreSelected(listOf(item)) },
+            L.t("Detalles") to { showDetails(item) },
+            L.t("Borrar para siempre") to { confirmPermanentDelete(listOf(item)) }
         )
     )
 }
@@ -872,10 +1140,10 @@ private fun MainActivity.showRenameDialog(item: Item) {
         setSingleLine(true)
     }
     AlertDialog.Builder(this)
-        .setTitle("Renombrar")
+        .setTitle(L.t("Renombrar"))
         .setView(input)
-        .setNegativeButton("Cancelar", null)
-        .setPositiveButton("Renombrar") { _, _ ->
+        .setNegativeButton(L.t("Cancelar"), null)
+        .setPositiveButton(L.t("Renombrar")) { _, _ ->
             val newName = input.text.toString().trim()
             if (newName.isEmpty() || newName == item.name) return@setPositiveButton
             bg.execute {
@@ -884,9 +1152,10 @@ private fun MainActivity.showRenameDialog(item: Item) {
                     val newPath = renameItem(item.path, newName)
                     renamedPath = newPath
                     remapFavorites(item.path, newPath)
+                    remapTags(item.path, newPath)
                     null
                 } catch (e: Exception) {
-                    (e as? uniffi.pluma_core.PlumaException.Io)?.detail ?: e.message ?: "No se pudo renombrar"
+                    (e as? uniffi.pluma_core.PlumaException.Io)?.detail ?: e.message ?: L.t("No se pudo renombrar")
                 }
                 runOnUiThread {
                     selection.clear()
@@ -895,7 +1164,7 @@ private fun MainActivity.showRenameDialog(item: Item) {
                     // no en su vecino (v0.3.2).
                     if (error == null) ReturnAnchor.set(renamedPath)
                     render()
-                    toast(error ?: "Renombrado a «$newName»")
+                    toast(error ?: L.t("Renombrado a «{0}»", newName))
                 }
             }
         }
@@ -904,24 +1173,24 @@ private fun MainActivity.showRenameDialog(item: Item) {
 
 internal fun MainActivity.showCreateFolderDialog(parent: String, after: (() -> Unit)? = null) {
     val input = EditText(this).apply {
-        hint = "Nombre de la carpeta"
+        hint = L.t("Nombre de la carpeta")
         setSingleLine(true)
     }
     AlertDialog.Builder(this)
-        .setTitle("Nueva carpeta")
+        .setTitle(L.t("Nueva carpeta"))
         .setView(input)
-        .setNegativeButton("Cancelar", null)
-        .setPositiveButton("Crear") { _, _ ->
+        .setNegativeButton(L.t("Cancelar"), null)
+        .setPositiveButton(L.t("Crear")) { _, _ ->
             val name = input.text.toString().trim()
             if (name.isEmpty()) return@setPositiveButton
             bg.execute {
                 val error = try {
                     createFolder(parent, name); null
                 } catch (e: Exception) {
-                    (e as? uniffi.pluma_core.PlumaException.Io)?.detail ?: e.message ?: "No se pudo crear la carpeta"
+                    (e as? uniffi.pluma_core.PlumaException.Io)?.detail ?: e.message ?: L.t("No se pudo crear la carpeta")
                 }
                 runOnUiThread {
-                    toast(error ?: "Carpeta «$name» creada")
+                    toast(error ?: L.t("Carpeta «{0}» creada", name))
                     if (after != null) after() else render()
                 }
             }
@@ -930,20 +1199,20 @@ internal fun MainActivity.showCreateFolderDialog(parent: String, after: (() -> U
 }
 
 private fun MainActivity.showDetails(item: Item) {
-    val type = if (item.isDir) "Carpeta" else mimeOf(item.name)
-    val sizeText = if (item.isDir) "Calculando…" else humanSize(item.sizeBytes)
+    val type = if (item.isDir) L.t("Carpeta") else mimeOf(item.name)
+    val sizeText = if (item.isDir) L.t("Calculando…") else humanSize(item.sizeBytes)
     val message = StringBuilder()
-        .append("Ruta: ${item.path}\n\n")
-        .append("Tipo: $type\n")
-        .append("Tamaño: $sizeText\n")
-        .append("Modificado: ${humanDate(item.modifiedMs)}")
+        .append(L.t("Ruta: {0}\n\n", item.path))
+        .append(L.t("Tipo: {0}\n", type))
+        .append(L.t("Tamaño: {0}\n", sizeText))
+        .append(L.t("Modificado: {0}", humanDate(item.modifiedMs)))
     val dialog = AlertDialog.Builder(this)
         .setTitle(item.name)
         .setMessage(message.toString())
-        .setPositiveButton("Cerrar", null)
+        .setPositiveButton(L.t("Cerrar"), null)
         .apply {
             if (!item.isDir) {
-                setNeutralButton("Compartir") { _, _ -> shareFiles(this@showDetails, listOf(item)) }
+                setNeutralButton(L.t("Compartir")) { _, _ -> shareFiles(this@showDetails, listOf(item)) }
             }
         }
         .show()
@@ -953,12 +1222,297 @@ private fun MainActivity.showDetails(item: Item) {
             runOnUiThread {
                 if (dialog.isShowing) {
                     dialog.setMessage(
-                        "Ruta: ${item.path}\n\nTipo: Carpeta\n" +
-                            "Tamaño: ${if (size >= 0) humanSize(size) else "—"}\n" +
-                            "Modificado: ${humanDate(item.modifiedMs)}"
+                        L.t("Ruta: {0}\n\nTipo: Carpeta\n", item.path) +
+                            L.t("Tamaño: {0}\n", if (size >= 0) humanSize(size) else "—") +
+                            L.t("Modificado: {0}", humanDate(item.modifiedMs))
                     )
                 }
             }
         }
     }
+}
+
+/**
+ * Renombrado en lote (v1.0.6): hoja promo con texto base y
+ * numeración desde N, vista previa en vivo de los primeros
+ * nombres y la misma lógica pura de BatchRename. Se
+ * conserva la extensión y nunca se sobrescribe: si el
+ * nombre ya existe en la carpeta, va con « (1)». Renombra
+ * el motor Rust (renameItem) en segundo plano, elemento a
+ * elemento; un fallo no detiene a los demás y se reporta.
+ * Favoritos y etiquetas siguen a la ruta nueva.
+ */
+private fun MainActivity.showBatchRenameSheet(selected: List<Item>) {
+    val ppal = promoPalette(this)
+    val (dialog, sheet) = plumaBottomSheet()
+    sheet.addView(TextView(this).apply {
+        text = L.t("Renombrar en lote")
+        textSize = 19f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(ppal.text)
+    })
+    sheet.addView(TextView(this).apply {
+        text = L.t("{0} elemento(s), en el orden de la lista. ", selected.size) +
+            L.t("Se conserva la extensión y nunca se sobrescribe: si un ") +
+            L.t("nombre ya existe, se guarda con « (1)».")
+        textSize = 13.5f
+        setTextColor(ppal.muted)
+        setPadding(0, dp(3), 0, dp(14))
+    })
+
+    fun promoField(hintText: String, description: String) =
+        EditText(this).apply {
+            hint = hintText
+            contentDescription = description
+            setSingleLine(true)
+            textSize = 16f
+            setTextColor(ppal.text)
+            setHintTextColor(ppal.muted)
+            background = android.graphics.drawable.GradientDrawable()
+                .apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.argb(
+                        if (ppal.dark) 30 else 18,
+                        Color.red(ppal.accent), Color.green(ppal.accent),
+                        Color.blue(ppal.accent)
+                    ))
+                    setStroke(dp(1).coerceAtLeast(1), ppal.panelStroke)
+                }
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+
+    val baseInput = promoField(
+        L.t("Texto base, ej. Foto"), L.t("Texto base del nuevo nombre")
+    )
+    sheet.addView(baseInput)
+
+    val startRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) }
+    }
+    startRow.addView(TextView(this).apply {
+        text = L.t("Numerar desde")
+        textSize = 15f
+        setTextColor(ppal.text)
+        layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        )
+    })
+    val startInput = promoField("1", L.t("Número inicial")).apply {
+        setText("1")
+        setSelection(1)
+        inputType = InputType.TYPE_CLASS_NUMBER
+        gravity = Gravity.CENTER
+        layoutParams = LinearLayout.LayoutParams(
+            dp(96), ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+    startRow.addView(startInput)
+    sheet.addView(startRow)
+
+    val preview = TextView(this).apply {
+        textSize = 14f
+        setTextColor(ppal.muted)
+        setPadding(dp(4), dp(14), dp(4), 0)
+    }
+    sheet.addView(preview)
+
+    fun currentPlan(): List<BatchRename.Planned> {
+        val start = startInput.text.toString().trim()
+            .toIntOrNull()?.coerceIn(0, 999_999) ?: 1
+        // Vista previa con lo visible: al ejecutar se vuelve
+        // a planear con el listado real de cada carpeta.
+        val existing = items.groupBy { it.parentPath }
+            .mapValues { (_, list) -> list.map { it.name }.toSet() }
+        return BatchRename.plan(
+            selected.map {
+                BatchRename.Source(it.path, it.name, it.isDir)
+            },
+            baseInput.text.toString(), start, existing
+        )
+    }
+    fun refreshPreview() {
+        val plan = currentPlan()
+        preview.text = if (plan.isEmpty()) {
+            L.t("Escribe un texto base para ver cómo quedarán. ") +
+                L.t("Con «{n}» eliges dónde va el número: «Foto {n}».")
+        } else {
+            val shown = plan.take(5).joinToString("\n") {
+                L.t("«{0}» → «{1}»", it.source.name, it.newName) +
+                    if (it.unchanged) L.t(" (sin cambio)") else ""
+            }
+            if (plan.size > 5) L.t("{0}\n… y {1} más", shown, plan.size - 5)
+            else shown
+        }
+    }
+    val watcher = object : TextWatcher {
+        override fun beforeTextChanged(
+            s: CharSequence?, a: Int, b: Int, c: Int
+        ) {}
+        override fun onTextChanged(
+            s: CharSequence?, a: Int, b: Int, c: Int
+        ) {}
+        override fun afterTextChanged(s: Editable?) = refreshPreview()
+    }
+    baseInput.addTextChangedListener(watcher)
+    startInput.addTextChangedListener(watcher)
+    refreshPreview()
+
+    val buttons = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(20) }
+    }
+    buttons.addView(TextView(this).apply {
+        text = L.t("Cancelar")
+        textSize = 16f
+        setTextColor(ppal.muted)
+        gravity = Gravity.CENTER
+        setPadding(dp(20), dp(14), dp(20), dp(14))
+        isClickable = true
+        isFocusable = true
+        contentDescription = L.t("Cancelar")
+        setOnClickListener { dialog.dismiss() }
+    })
+    buttons.addView(TextView(this).apply {
+        text = L.t("Renombrar")
+        textSize = 16.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(ppal.onAccent)
+        gravity = Gravity.CENTER
+        background = promoGradientButton(this@showBatchRenameSheet, ppal)
+        setPadding(dp(20), dp(15), dp(20), dp(15))
+        isClickable = true
+        isFocusable = true
+        contentDescription = L.t("Renombrar en lote")
+        layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = dp(12) }
+        setOnClickListener {
+            val base = baseInput.text.toString()
+            if (!BatchRename.isValidBase(base)) {
+                toast(L.t("Escribe un texto base para los nuevos nombres"))
+                return@setOnClickListener
+            }
+            val start = startInput.text.toString().trim()
+                .toIntOrNull()?.coerceIn(0, 999_999) ?: 1
+            dialog.dismiss()
+            runBatchRename(selected, base, start)
+        }
+    })
+    sheet.addView(buttons)
+    dialog.show()
+}
+
+private fun MainActivity.runBatchRename(
+    selected: List<Item>, base: String, start: Int
+) {
+    val progress = progressDialog(L.t("Renombrando {0} elemento(s)…", selected.size))
+    bg.execute {
+        // Plan con el listado real de cada carpeta destino:
+        // la vista previa solo veía la lista en pantalla.
+        val existing = selected.map { it.parentPath }.distinct()
+            .associateWith { parent ->
+                File(parent).list()?.toSet() ?: emptySet()
+            }
+        val plan = BatchRename.plan(
+            selected.map {
+                BatchRename.Source(it.path, it.name, it.isDir)
+            },
+            base, start, existing
+        )
+        var renamed = 0
+        var unchanged = 0
+        val errors = mutableListOf<String>()
+        // Lo más profundo primero: si van una carpeta y algo
+        // de dentro, renombrar la carpeta antes invalidaría
+        // la ruta de lo de dentro.
+        val ordered = plan.sortedByDescending {
+            it.source.path.count { c -> c == '/' }
+        }
+        for (step in ordered) {
+            if (step.unchanged) {
+                unchanged++
+                continue
+            }
+            try {
+                val newPath = renameItem(step.source.path, step.newName)
+                remapFavorites(step.source.path, newPath)
+                remapTags(step.source.path, newPath)
+                renamed++
+            } catch (e: Throwable) {
+                val detail =
+                    (e as? uniffi.pluma_core.PlumaException.Io)?.detail
+                errors.add(
+                    L.t("«{0}»: ", step.source.name) +
+                        (detail ?: L.t("no se pudo renombrar"))
+                )
+            }
+        }
+        runOnUiThread {
+            progress.dismiss()
+            selection.clear()
+            invalidateScan()
+            render()
+            val summary = buildString {
+                append(L.t("{0} renombrado(s)", renamed))
+                if (unchanged > 0) append(L.t(", {0} sin cambio", unchanged))
+            }
+            if (errors.isEmpty()) toast(summary)
+            else showErrors(
+                L.t("{0}, {1} con error", summary, errors.size), errors
+            )
+        }
+    }
+}
+
+
+/** Añade una canción a una lista propia (v1.1.0), o crea
+ *  una nueva en el momento. */
+internal fun MainActivity.showAddSongToPlaylist(item: Item) {
+    val names = MusicLibrary.playlistNames(this)
+    val options = mutableListOf<Pair<String, () -> Unit>>()
+    names.forEach { name ->
+        options.add(name to {
+            val added = MusicLibrary.addToPlaylist(
+                this, name, item.path
+            )
+            toast(
+                if (added) L.t("Añadida a «{0}»", name)
+                else L.t("Ya estaba en «{0}»", name)
+            )
+        })
+    }
+    options.add(L.t("Nueva lista…") to {
+        val input = android.widget.EditText(this).apply {
+            hint = L.t("Nombre de la lista")
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(L.t("Nueva lista"))
+            .setView(input)
+            .setPositiveButton(L.t("Crear y añadir")) { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    MusicLibrary.addToPlaylist(
+                        this, name, item.path
+                    )
+                    toast(L.t("Añadida a «{0}»", name))
+                }
+            }
+            .setNegativeButton(L.t("Cancelar"), null)
+            .show()
+    })
+    showPlumaMenu(
+        title = L.t("Añadir a una lista"),
+        subtitle = item.name,
+        fallbackIcon = PromoIcon.LIST,
+        options = options
+    )
 }

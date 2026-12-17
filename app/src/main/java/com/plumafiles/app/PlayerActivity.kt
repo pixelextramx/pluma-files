@@ -95,7 +95,7 @@ class PlayerActivity : Activity() {
             holdActive = true
             player.setPlaybackSpeed(VideoHoldRules.HOLD_SPEED)
             hintView.text = "2×"
-            hintView.contentDescription = "Reproduciendo al doble de velocidad"
+            hintView.contentDescription = L.t("Reproduciendo al doble de velocidad")
             hintView.visibility = View.VISIBLE
             handler.removeCallbacks(hideControls)
         }
@@ -114,7 +114,8 @@ class PlayerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PlumaDiagnostics.noteZone("Video")
+        L.init(this)
+        PlumaDiagnostics.noteZone(L.t("Video"))
         prefs = getSharedPreferences("pluma", Context.MODE_PRIVATE)
         val handoff = ListHandoff.take("videos")
         paths = handoff?.first
@@ -139,7 +140,7 @@ class PlayerActivity : Activity() {
         player.seekTo(startIndex, saved)
         player.prepare()
         player.playWhenReady = true
-        if (saved > 0) toast("Continuando donde ibas")
+        if (saved > 0) toast(L.t("Continuando donde ibas"))
         updateTitle()
         scheduleHide()
     }
@@ -212,7 +213,7 @@ class PlayerActivity : Activity() {
             )
             setPadding(dp(8), dp(10), dp(16), dp(18))
         }
-        topBar.addView(iconControlButton(PromoIcon.BACK, "Volver", 30) { finish() })
+        topBar.addView(iconControlButton(PromoIcon.BACK, L.t("Volver"), 30) { finish() })
         titleView = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 17f
@@ -258,7 +259,7 @@ class PlayerActivity : Activity() {
         }
         seekBar = SeekBar(this).apply {
             max = 1000
-            contentDescription = "Progreso del video"
+            contentDescription = L.t("Progreso del video")
             promoSeekBar(this, pal)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -323,13 +324,13 @@ class PlayerActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(2))
         }
-        row.addView(iconControlButton(PromoIcon.PREVIOUS, "Video anterior", 34) { previous() })
+        row.addView(iconControlButton(PromoIcon.PREVIOUS, L.t("Video anterior"), 34) { previous() })
         playIcon = PromoIconView(this, PromoIcon.PAUSE, pal.onAccent).apply {
             layoutParams = FrameLayout.LayoutParams(dp(38), dp(38))
                 .apply { gravity = Gravity.CENTER }
         }
         playButton = FrameLayout(this).apply {
-            contentDescription = "Pausar"
+            contentDescription = L.t("Pausar")
             isClickable = true
             background = promoPlayCircle(pal)
             elevation = dp(8).toFloat()
@@ -340,7 +341,7 @@ class PlayerActivity : Activity() {
             setOnClickListener { togglePlay(); scheduleHide() }
         }
         row.addView(playButton)
-        row.addView(iconControlButton(PromoIcon.NEXT, "Video siguiente", 34) { next() })
+        row.addView(iconControlButton(PromoIcon.NEXT, L.t("Video siguiente"), 34) { next() })
         controls.addView(row)
 
         // Segunda fila flotante sin pastillas: audio,
@@ -351,12 +352,12 @@ class PlayerActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, 0)
         }
-        row2.addView(iconPillButton(PromoIcon.HEADPHONES, "Audio") { showTracksDialog(C.TRACK_TYPE_AUDIO) })
-        row2.addView(iconPillButton(PromoIcon.SUBTITLES, "Subtítulos") { showTracksDialog(C.TRACK_TYPE_TEXT) })
+        row2.addView(iconPillButton(PromoIcon.HEADPHONES, L.t("Audio")) { showTracksDialog(C.TRACK_TYPE_AUDIO) })
+        row2.addView(iconPillButton(PromoIcon.SUBTITLES, L.t("Subtítulos")) { showTracksDialog(C.TRACK_TYPE_TEXT) })
         row2.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         })
-        row2.addView(iconControlButton(PromoIcon.FULLSCREEN, "Pantalla completa", 26) { toggleFullscreen() })
+        row2.addView(iconControlButton(PromoIcon.FULLSCREEN, L.t("Pantalla completa"), 26) { toggleFullscreen() })
         controls.addView(row2)
 
         root.addView(
@@ -532,7 +533,7 @@ class PlayerActivity : Activity() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playIcon.icon = if (isPlaying) PromoIcon.PAUSE else PromoIcon.PLAY
             playButton.contentDescription =
-                if (isPlaying) "Pausar" else "Reproducir"
+                if (isPlaying) L.t("Pausar") else L.t("Reproducir")
             if (isPlaying) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 scheduleHide()
@@ -577,18 +578,18 @@ class PlayerActivity : Activity() {
                 false, 0, 0
             )
             AlertDialog.Builder(this@PlayerActivity)
-                .setTitle("No se pudo reproducir")
+                .setTitle(L.t("No se pudo reproducir"))
                 .setMessage(
-                    "Pluma Files no pudo reproducir «${item.name}» " +
-                        "(${errorDescription(error)}). Puede ser un códec " +
-                        "que tu teléfono no decodifica por hardware. " +
-                        "Prueba abrirlo con otra app."
+                    L.t("Pluma Files no pudo reproducir «{0}» ", item.name) +
+                        L.t("({0}). Puede ser un códec ", errorDescription(error)) +
+                        L.t("que tu teléfono no decodifica por hardware. ") +
+                        L.t("Prueba abrirlo con otra app.")
                 )
-                .setPositiveButton("Abrir con otra app") { _, _ ->
+                .setPositiveButton(L.t("Abrir con otra app")) { _, _ ->
                     openFile(this@PlayerActivity, item)
                     finish()
                 }
-                .setNegativeButton("Cerrar") { _, _ -> finish() }
+                .setNegativeButton(L.t("Cerrar")) { _, _ -> finish() }
                 .setCancelable(false)
                 .show()
         }
@@ -597,13 +598,13 @@ class PlayerActivity : Activity() {
     private fun errorDescription(error: PlaybackException): String = when (error.errorCode) {
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
         PlaybackException.ERROR_CODE_DECODING_FAILED,
-        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED -> "códec no soportado"
+        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED -> L.t("códec no soportado")
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
         PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
-        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> "formato no reconocido"
-        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "archivo no encontrado"
-        else -> "error ${error.errorCodeName}"
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> L.t("formato no reconocido")
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> L.t("archivo no encontrado")
+        else -> L.t("error {0}", error.errorCodeName)
     }
 
     private fun fitSurface() {
@@ -646,8 +647,8 @@ class PlayerActivity : Activity() {
         )
         hintView.text = if (delta < 0) "-10 s" else "+10 s"
         hintView.contentDescription =
-            if (delta < 0) "Retroceder 10 segundos"
-            else "Adelantar 10 segundos"
+            if (delta < 0) L.t("Retroceder 10 segundos")
+            else L.t("Adelantar 10 segundos")
         hintView.visibility = View.VISIBLE
         handler.removeCallbacks(hideSeekHint)
         handler.postDelayed(hideSeekHint, 700)
@@ -679,7 +680,7 @@ class PlayerActivity : Activity() {
             player.seekTo(savedPosition(currentPath()))
             player.play()
         } else {
-            toast("Es el último video de la lista")
+            toast(L.t("Es el último video de la lista"))
         }
     }
 
@@ -701,14 +702,14 @@ class PlayerActivity : Activity() {
                 File(paths[current + 1]).name
             }
             next()
-            showNameHint(name, "Video siguiente: $name")
+            showNameHint(name, L.t("Video siguiente: {0}", name))
         } else {
             val target = if (player.currentPosition > 3000 ||
                 !player.hasPreviousMediaItem()
             ) current else current - 1
             val name = names.getOrElse(target) { File(paths[target]).name }
             previous()
-            showNameHint(name, "Video anterior: $name")
+            showNameHint(name, L.t("Video anterior: {0}", name))
         }
     }
 
@@ -745,15 +746,15 @@ class PlayerActivity : Activity() {
         val isAudio = type == C.TRACK_TYPE_AUDIO
         if (groups.isEmpty()) {
             toast(
-                if (isAudio) "Este video no trae pistas de audio extra"
-                else "Este video no trae subtítulos"
+                if (isAudio) L.t("Este video no trae pistas de audio extra")
+                else L.t("Este video no trae subtítulos")
             )
             return
         }
         val labels = mutableListOf<String>()
         val actions = mutableListOf<() -> Unit>()
         if (!isAudio) {
-            labels.add("Sin subtítulos")
+            labels.add(L.t("Sin subtítulos"))
             actions.add {
                 player.trackSelectionParameters = player.trackSelectionParameters
                     .buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
@@ -763,11 +764,11 @@ class PlayerActivity : Activity() {
             for (i in 0 until group.length) {
                 val format = group.getTrackFormat(i)
                 val lang = format.language?.let {
-                    Locale(it).getDisplayLanguage(Locale("es", "MX"))
+                    Locale(it).getDisplayLanguage(L.locale())
                 }?.takeIf { it.isNotBlank() }
                 val label = listOfNotNull(format.label, lang)
-                    .joinToString(" · ").ifEmpty { "Pista ${labels.size + 1}" }
-                labels.add(if (group.isTrackSelected(i)) "$label (actual)" else label)
+                    .joinToString(" · ").ifEmpty { L.t("Pista {0}", labels.size + 1) }
+                labels.add(if (group.isTrackSelected(i)) L.t("{0} (actual)", label) else label)
                 actions.add {
                     player.trackSelectionParameters = player.trackSelectionParameters
                         .buildUpon()
@@ -778,7 +779,7 @@ class PlayerActivity : Activity() {
             }
         }
         showPlumaMenu(
-            title = if (isAudio) "Pista de audio" else "Subtítulos",
+            title = if (isAudio) L.t("Pista de audio") else L.t("Subtítulos"),
             fallbackIcon = if (isAudio) PromoIcon.MUSIC
                 else PromoIcon.SUBTITLES,
             options = labels.mapIndexed { i, label ->
@@ -828,7 +829,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun toast(text: String) =
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, L.t(text), Toast.LENGTH_SHORT).show()
 
     // ---------- Ciclo de vida ----------
 

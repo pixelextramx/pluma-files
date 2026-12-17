@@ -22,9 +22,9 @@ data class DuplicateUiGroup(
  *  ruta completa del sistema): «DCIM/Camera», «Download» o
  *  «Interno» si vive en la raíz. */
 fun duplicateFolderLabel(path: String, rootPath: String): String {
-    val parent = File(path).parent ?: return "Interno"
+    val parent = File(path).parent ?: return L.t("Interno")
     val relative = parent.removePrefix(rootPath).trim('/')
-    return relative.ifEmpty { "Interno" }
+    return relative.ifEmpty { L.t("Interno") }
 }
 
 /** Espacio que se recuperaría borrando solo lo marcado. */
@@ -34,7 +34,7 @@ fun duplicateSelectedBytes(
     group.files.count { it.path in selected } * group.sizeBytes
 }
 
-/** Grupos donde el usuario marcó TODAS las copias. */
+/** Grupos donde Kevin marcó TODAS las copias. */
 fun duplicateGroupsFullySelected(
     groups: List<DuplicateUiGroup>, selected: Set<String>
 ): List<DuplicateUiGroup> = groups.filter { group ->
@@ -62,8 +62,8 @@ fun spacePercentText(sizeBytes: Long, totalBytes: Long): String {
     val percent = sizeBytes * 100.0 / totalBytes
     return when {
         percent < 0.1 -> "<0.1 %"
-        percent < 10 -> String.format(Locale("es", "MX"), "%.1f %%", percent)
-        else -> String.format(Locale("es", "MX"), "%.0f %%", percent)
+        percent < 10 -> String.format(L.locale(), "%.1f %%", percent)
+        else -> String.format(L.locale(), "%.0f %%", percent)
     }
 }
 

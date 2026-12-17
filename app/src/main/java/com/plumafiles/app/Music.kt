@@ -41,7 +41,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.WindowInsets
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -80,13 +82,14 @@ class MusicService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        L.init(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(
-                CHANNEL_ID, "Música de Pluma Files",
+                CHANNEL_ID, L.t("Música de Pluma Files"),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Controles de la música que suena en Pluma Files"
+                description = L.t("Controles de la música que suena en Pluma Files")
                 setShowBadge(false)
             }
         )
@@ -206,7 +209,7 @@ class MusicService : Service() {
             .setOnlyAlertOnce(true)
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous, "Anterior",
+                    android.R.drawable.ic_media_previous, L.t("Anterior"),
                     actionIntent(ACTION_PREV, 1)
                 ).build()
             )
@@ -214,19 +217,19 @@ class MusicService : Service() {
                 Notification.Action.Builder(
                     if (playing) android.R.drawable.ic_media_pause
                     else android.R.drawable.ic_media_play,
-                    if (playing) "Pausar" else "Reproducir",
+                    if (playing) L.t("Pausar") else L.t("Reproducir"),
                     actionIntent(ACTION_TOGGLE, 2)
                 ).build()
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_next, "Siguiente",
+                    android.R.drawable.ic_media_next, L.t("Siguiente"),
                     actionIntent(ACTION_NEXT, 3)
                 ).build()
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_menu_close_clear_cancel, "Cerrar",
+                    android.R.drawable.ic_menu_close_clear_cancel, L.t("Cerrar"),
                     actionIntent(ACTION_STOP, 4)
                 ).build()
             )
@@ -363,6 +366,14 @@ class MusicActivity : Activity() {
     private val fallbacksUsed = mutableListOf<String>()
 
     private var seeking = false
+    // v1.1.0: favorita, biblioteca y tema según carátula.
+    // v1.1.1: el corazón se sustituye por «+» (añadir a
+    // favoritos o a una lista); el icono se tiñe si la
+    // canción ya es favorita.
+    private var addIcon: PromoIconView? = null
+    private var addButton: FrameLayout? = null
+    private var rootLayout: LinearLayout? = null
+    private var themedArtKey: String? = null
     private var errorShownFor: String? = null
     private var lastArtworkPath: String? = null
 
@@ -377,7 +388,13 @@ class MusicActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PlumaDiagnostics.noteZone("Música")
+        L.init(this)
+        PlumaDiagnostics.noteZone(L.t("Música"))
+        if (!MusicEngine.active && MusicEngine.queuePaths.isEmpty()) {
+            // v1.1.0: cola guardada al cerrar; continúa donde
+            // iba, en pausa, sin perder la canción.
+            runCatching { MusicEngine.restoreSavedQueue(this) }
+        }
         if (!MusicEngine.active && MusicEngine.queuePaths.isEmpty()) {
             // Proceso reiniciado sin cola (p. ej. desde la
             // notificación tras matar la app): al explorador.
@@ -395,26 +412,26 @@ class MusicActivity : Activity() {
                 // completo abrió igual, pero queda diagnóstico
                 // compartible con la sección y el error (v0.3.10).
                 AlertDialog.Builder(this)
-                    .setTitle("Reproductor con un ajuste")
+                    .setTitle(L.t("Reproductor con un ajuste"))
                     .setMessage(
-                        "Una parte del diseño no se pudo dibujar " +
-                            "en este teléfono (${fallbacksUsed.joinToString()}) " +
-                            "y entró su respaldo. Quedó guardado un " +
-                            "diagnóstico para corregirlo con datos."
+                        L.t("Una parte del diseño no se pudo dibujar ") +
+                            L.t("en este teléfono ({0}) ", fallbacksUsed.joinToString()) +
+                            L.t("y entró su respaldo. Quedó guardado un ") +
+                            L.t("diagnóstico para corregirlo con datos.")
                     )
-                    .setPositiveButton("Compartir diagnóstico") { _, _ ->
+                    .setPositiveButton(L.t("Compartir diagnóstico")) { _, _ ->
                         sharePlumaDiagnostic(this)
                     }
-                    .setNegativeButton("Cerrar", null)
+                    .setNegativeButton(L.t("Cerrar"), null)
                     .show()
             }
         } catch (e: Throwable) {
             // Última red: si ni por secciones se pudo construir,
             // pantalla simple en vez de cerrar Pluma, con el
             // tipo de error a la vista y diagnóstico guardado.
-            recordPlumaDiagnostic(this, "pantalla del reproductor", e)
+            recordPlumaDiagnostic(this, L.t("pantalla del reproductor"), e)
             toast(
-                "El reproductor se abrió en modo simple " +
+                L.t("El reproductor se abrió en modo simple ") +
                     "(${e.javaClass.simpleName})"
             )
             buildFallbackUi()
@@ -440,8 +457,8 @@ class MusicActivity : Activity() {
         }
         root.addView(titleView)
         root.addView(TextView(this).apply {
-            text = "Reproducir / Pausar"
-            contentDescription = "Reproducir o pausar"
+            text = L.t("Reproducir / Pausar")
+            contentDescription = L.t("Reproducir o pausar")
             isClickable = true
             textSize = 17f
             setTextColor(pal.accent)
@@ -450,8 +467,8 @@ class MusicActivity : Activity() {
             setOnClickListener { runCatching { MusicEngine.toggle() } }
         })
         root.addView(TextView(this).apply {
-            text = "Volver"
-            contentDescription = "Volver"
+            text = L.t("Volver")
+            contentDescription = L.t("Volver")
             isClickable = true
             textSize = 17f
             setTextColor(pal.text)
@@ -460,8 +477,8 @@ class MusicActivity : Activity() {
             setOnClickListener { finish() }
         })
         root.addView(TextView(this).apply {
-            text = "Compartir diagnóstico"
-            contentDescription = "Compartir diagnóstico"
+            text = L.t("Compartir diagnóstico")
+            contentDescription = L.t("Compartir diagnóstico")
             isClickable = true
             textSize = 15f
             setTextColor(pal.accent)
@@ -539,11 +556,11 @@ class MusicActivity : Activity() {
         } catch (e: Throwable) {
             AudioOutputRules.Output(
                 AudioOutputRules.Kind.SPEAKER,
-                "Altavoz del teléfono"
+                L.t("Altavoz del teléfono")
             )
         }
         label.text = output.label
-        label.contentDescription = "Reproduciendo en ${output.label}"
+        label.contentDescription = L.t("Reproduciendo en {0}", output.label)
         outputIcon?.icon = when (output.kind) {
             AudioOutputRules.Kind.BLUETOOTH -> PromoIcon.BLUETOOTH
             AudioOutputRules.Kind.WIRED,
@@ -580,7 +597,7 @@ class MusicActivity : Activity() {
      * teléfono, anota diagnóstico con sección y error, marca
      * el respaldo usado y sigue con la alternativa simple en
      * vez de tumbar la pantalla entera (v0.3.10). En el
-     * Motorola del autor el diseño completo caía a modo simple
+     * Motorola de Kevin el diseño completo caía a modo simple
      * sin decir qué pieza era; ahora cada pieza se defiende
      * sola y la que falle queda identificada.
      */
@@ -601,7 +618,7 @@ class MusicActivity : Activity() {
     private fun promoIconOrSymbol(
         icon: PromoIcon, color: Int, sizeDp: Int,
         symbol: String, symbolSp: Float
-    ): Pair<View, PromoIconView?> = section("iconos del reproductor", {
+    ): Pair<View, PromoIconView?> = section(L.t("iconos del reproductor"), {
         val view = PromoIconView(this, icon, color).apply {
             layoutParams = FrameLayout.LayoutParams(
                 dp(sizeDp), dp(sizeDp)
@@ -623,7 +640,7 @@ class MusicActivity : Activity() {
 
     private fun buildUi() {
         // Piel promo v0.3.6, ajustada en v0.3.7 tras la captura
-        // del autor: encabezado bajo la barra de estado, iconos
+        // de Kevin: encabezado bajo la barra de estado, iconos
         // dibujados (nada de emoji en cuadrito), progreso grueso
         // turquesa y composición equilibrada sin hueco muerto.
         pal = promoPalette(this)
@@ -635,6 +652,7 @@ class MusicActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = promoBackground(this@MusicActivity, pal)
+            rootLayout = this
             // La barra de navegación no tapa las pastillas.
             setOnApplyWindowInsetsListener { v, insets ->
                 val bottom = insets.getInsets(
@@ -669,12 +687,12 @@ class MusicActivity : Activity() {
             insets
         }
         header.addView(FrameLayout(this).apply {
-            contentDescription = "Volver"
+            contentDescription = L.t("Volver")
             isClickable = true
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             addView(
                 promoIconOrSymbol(
-                    PromoIcon.BACK, pal.text, 28, "Volver", 16f
+                    PromoIcon.BACK, pal.text, 28, L.t("Volver"), 16f
                 ).first
             )
             setOnClickListener { finish() }
@@ -685,7 +703,7 @@ class MusicActivity : Activity() {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             ).apply { marginStart = dp(4) }
             addView(TextView(this@MusicActivity).apply {
-                this.text = "Reproduciendo"
+                this.text = L.t("Reproduciendo")
                 textSize = 18f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(pal.text)
@@ -695,6 +713,30 @@ class MusicActivity : Activity() {
                 setTextColor(pal.accent)
             }
             addView(queueView)
+        })
+        // Biblioteca (v1.1.0): listas, artistas, álbumes,
+        // favoritas, historial y estadísticas, como app aparte.
+        header.addView(FrameLayout(this).apply {
+            contentDescription = L.t("Biblioteca de música")
+            isClickable = true
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            addView(
+                promoIconOrSymbol(
+                    PromoIcon.LIST, pal.text, 26,
+                    L.t("Biblioteca"), 14f
+                ).first
+            )
+            setOnClickListener {
+                openScreenSafely(
+                    L.t("Biblioteca de música"),
+                    L.t("No se pudo abrir la biblioteca")
+                ) {
+                    Intent(
+                        this@MusicActivity,
+                        MusicLibraryActivity::class.java
+                    )
+                }
+            }
         })
         root.addView(header)
 
@@ -736,13 +778,40 @@ class MusicActivity : Activity() {
             // de la canción; pulsar de nuevo regresa (v0.3.12).
             isClickable = true
             contentDescription =
-                "Carátula. Tocar para ver los datos de la canción"
+                L.t("Carátula. Tocar para ver los datos de la canción")
             cameraDistance = dp(1400).toFloat()
             setOnClickListener { flipArtwork() }
+            // v1.1.0: deslizar la carátula cambia de canción
+            // (izquierda siguiente, derecha anterior); el
+            // toque corto sigue volteando a los datos.
+            var downX = 0f
+            var downY = 0f
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.x
+                        downY = event.y
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val dx = event.x - downX
+                        val dy = event.y - downY
+                        if (kotlin.math.abs(dx) > dp(56) &&
+                            kotlin.math.abs(dx) >
+                            kotlin.math.abs(dy) * 1.4f
+                        ) {
+                            if (dx < 0) MusicEngine.next()
+                            else MusicEngine.previous()
+                            refresh()
+                            return@setOnTouchListener true
+                        }
+                    }
+                }
+                false
+            }
         }
         artworkFallback = promoIconOrSymbol(
             PromoIcon.MUSIC, Color.argb(225, 255, 255, 255),
-            150, "Música", 28f
+            150, L.t("Música"), 28f
         ).first.apply {
             contentDescription = null
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -791,7 +860,7 @@ class MusicActivity : Activity() {
         // evita el doble disparo.
         infoPanel.isClickable = true
         infoPanel.contentDescription =
-            "Datos de la canción. Tocar para volver a la carátula"
+            L.t("Datos de la canción. Tocar para volver a la carátula")
         infoPanel.setOnClickListener { flipArtwork() }
         installTap(infoPanel) { flipArtwork() }
         artFrame.addView(infoPanel)
@@ -829,18 +898,18 @@ class MusicActivity : Activity() {
         artFrame.addView(lyricsScroll)
 
         // Botón de lírica en la esquina superior derecha de
-        // la carátula (v0.3.27, flecha azul del autor), encima
+        // la carátula (v0.3.27, flecha azul de Kevin), encima
         // de la letra para poder apagarla desde ahí mismo.
         val (lyricsView, lyricsDrawn) = promoIconOrSymbol(
-            PromoIcon.LYRICS, pal.muted, 23, "Letra", 12f
+            PromoIcon.LYRICS, pal.muted, 23, L.t("Letra"), 12f
         )
         lyricsIcon = lyricsDrawn
         lyricsFallbackText = lyricsView as? TextView
         lyricsButton = FrameLayout(this).apply {
-            contentDescription = "Letra de la canción, desactivada"
+            contentDescription = L.t("Letra de la canción, desactivada")
             isClickable = true
             elevation = dp(6).toFloat()
-            // Un poco más pequeño que en v0.3.27 (el autor),
+            // Un poco más pequeño que en v0.3.27 (Kevin),
             // con área táctil razonable de 46 dp.
             layoutParams = FrameLayout.LayoutParams(dp(46), dp(46))
                 .apply {
@@ -854,7 +923,7 @@ class MusicActivity : Activity() {
         artFrame.addView(lyricsButton)
         updateLyricsButton()
 
-        section("esquinas de la portada", {
+        section(L.t("esquinas de la portada"), {
             artFrame.promoRoundedClip(24)
         }, { })
         body.addView(artFrame)
@@ -898,12 +967,13 @@ class MusicActivity : Activity() {
 
         // Cola de reproducción a la derecha del título, donde
         // antes iba el micrófono (v0.3.27, flecha roja de
-        // el autor): botón circular de 56 dp, misma área táctil.
+        // Kevin). v1.1.1: 46 dp con icono de 23 dp, parejo
+        // con el botón de la letra y con el «+».
         val (queueViewIcon, _) = promoIconOrSymbol(
-            PromoIcon.LIST, pal.muted, 28, "Cola", 14f
+            PromoIcon.LIST, pal.muted, 23, L.t("Cola"), 12f
         )
         val queueButton = FrameLayout(this).apply {
-            contentDescription = "Cola de reproducción"
+            contentDescription = L.t("Cola de reproducción")
             isClickable = true
             elevation = dp(4).toFloat()
             background = GradientDrawable().apply {
@@ -911,17 +981,43 @@ class MusicActivity : Activity() {
                 setColor(pal.panel)
                 setStroke(dp(1).coerceAtLeast(1), pal.panelStroke)
             }
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
-                .apply { marginStart = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+                .apply { marginStart = dp(10) }
             addView(queueViewIcon)
             setOnClickListener { showQueue() }
         }
+        // Botón «+» (v1.1.1, sustituye al corazón de
+        // v1.1.0) junto a la cola: abre el menú de añadir
+        // a favoritos o a una lista de reproducción.
+        // Mismo tamaño visual y táctil que el botón de la
+        // letra: 46 dp con icono de 23 dp.
+        val (addView, addDrawn) = promoIconOrSymbol(
+            PromoIcon.PLUS, pal.muted, 23, "+", 16f
+        )
+        addIcon = addDrawn
+        val addBtn = FrameLayout(this).apply {
+            contentDescription =
+                L.t("Añadir a favoritos o a una lista de reproducción")
+            isClickable = true
+            elevation = dp(4).toFloat()
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(pal.panel)
+                setStroke(dp(1).coerceAtLeast(1), pal.panelStroke)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+                .apply { marginStart = dp(10) }
+            addView(addView)
+            setOnClickListener { showAddMenu() }
+        }
+        addButton = addBtn
+        titleRow.addView(addBtn)
         titleRow.addView(queueButton)
         body.addView(titleRow)
 
         seekBar = SeekBar(this).apply {
             max = 1000
-            contentDescription = "Progreso de la canción"
+            contentDescription = L.t("Progreso de la canción")
             promoSeekBar(this, pal)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1000,25 +1096,27 @@ class MusicActivity : Activity() {
             return button to drawn
         }
         val (shuffleBtn, shuffleIco) = iconButton(
-            PromoIcon.SHUFFLE, "Aleatorio", 26, pal.muted, "Aleatorio"
+            PromoIcon.SHUFFLE, L.t("Aleatorio"), 26, pal.muted, L.t("Aleatorio")
         ) {
             val p = MusicEngine.player ?: return@iconButton
-            p.shuffleModeEnabled = !p.shuffleModeEnabled
-            toast(if (p.shuffleModeEnabled) "Aleatorio activado" else "Aleatorio apagado")
+            // v1.1.0: aleatorio inteligente, sin repetir
+            // artista seguido cuando la cola lo permite.
+            MusicEngine.setSmartShuffle(!p.shuffleModeEnabled)
+            toast(if (p.shuffleModeEnabled) L.t("Aleatorio inteligente activado") else L.t("Aleatorio apagado"))
             refresh()
         }
         shuffleButton = shuffleBtn; shuffleIcon = shuffleIco
         controls.addView(shuffleButton)
         controls.addView(iconButton(
-            PromoIcon.PREVIOUS, "Canción anterior", 34, pal.text, "Anterior"
+            PromoIcon.PREVIOUS, L.t("Canción anterior"), 34, pal.text, L.t("Anterior")
         ) { MusicEngine.previous() }.first)
         val (playView, playDrawn) = promoIconOrSymbol(
-            PromoIcon.PAUSE, pal.onAccent, 38, "Pausar", 16f
+            PromoIcon.PAUSE, pal.onAccent, 38, L.t("Pausar"), 16f
         )
         playIcon = playDrawn
         playFallbackText = playView as? TextView
         playButton = FrameLayout(this).apply {
-            contentDescription = "Pausar"
+            contentDescription = L.t("Pausar")
             isClickable = true
             background = promoPlayCircle(pal)
             elevation = dp(8).toFloat()
@@ -1030,10 +1128,10 @@ class MusicActivity : Activity() {
         }
         controls.addView(playButton)
         controls.addView(iconButton(
-            PromoIcon.NEXT, "Canción siguiente", 34, pal.text, "Siguiente"
+            PromoIcon.NEXT, L.t("Canción siguiente"), 34, pal.text, L.t("Siguiente")
         ) { MusicEngine.next() }.first)
         val (repeatBtn, repeatIco) = iconButton(
-            PromoIcon.REPEAT, "Repetir", 26, pal.muted, "Repetir"
+            PromoIcon.REPEAT, L.t("Repetir"), 26, pal.muted, L.t("Repetir")
         ) {
             val p = MusicEngine.player ?: return@iconButton
             p.repeatMode = when (p.repeatMode) {
@@ -1043,9 +1141,9 @@ class MusicActivity : Activity() {
             }
             toast(
                 when (p.repeatMode) {
-                    Player.REPEAT_MODE_ALL -> "Repetir toda la cola"
-                    Player.REPEAT_MODE_ONE -> "Repetir esta canción"
-                    else -> "Repetir apagado"
+                    Player.REPEAT_MODE_ALL -> L.t("Repetir toda la cola")
+                    Player.REPEAT_MODE_ONE -> L.t("Repetir esta canción")
+                    else -> L.t("Repetir apagado")
                 }
             )
             refresh()
@@ -1057,7 +1155,7 @@ class MusicActivity : Activity() {
         body.addView(controls)
 
         // Botón del ecualizador (v0.3.26), centrado bajo los
-        // controles donde lo marcó el autor con el círculo rojo:
+        // controles donde lo marcó Kevin con el círculo rojo:
         // pastilla con icono de deslizadores dibujado y texto.
         val eqRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1065,11 +1163,11 @@ class MusicActivity : Activity() {
             setPadding(0, dp(18), 0, 0)
         }
         val (eqIconView, eqDrawn) = promoIconOrSymbol(
-            PromoIcon.EQUALIZER, pal.accent, 24, "Ecualizador", 14f
+            PromoIcon.EQUALIZER, pal.accent, 24, L.t("Ecualizador"), 14f
         )
         eqIcon = eqDrawn
         eqLabel = TextView(this).apply {
-            text = "Ecualizador"
+            text = L.t("Ecualizador")
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(pal.text)
@@ -1080,7 +1178,7 @@ class MusicActivity : Activity() {
             ).apply { gravity = Gravity.CENTER }
         }
         eqButton = FrameLayout(this).apply {
-            contentDescription = "Ecualizador"
+            contentDescription = L.t("Ecualizador")
             isClickable = true
             elevation = dp(4).toFloat()
             layoutParams = LinearLayout.LayoutParams(dp(190), dp(54))
@@ -1097,8 +1195,8 @@ class MusicActivity : Activity() {
             addView(inner)
             setOnClickListener {
                 openScreenSafely(
-                    "Ecualizador",
-                    "No se pudo abrir el ecualizador"
+                    L.t("Ecualizador"),
+                    L.t("No se pudo abrir el ecualizador")
                 ) {
                     Intent(this@MusicActivity, EqualizerActivity::class.java)
                 }
@@ -1109,7 +1207,7 @@ class MusicActivity : Activity() {
         updateEqButton()
 
         // Salida de audio (v0.3.40, zona marcada por
-        // el autor): icono dibujado + texto claro bajo el
+        // Kevin): icono dibujado + texto claro bajo el
         // Ecualizador, en vivo al conectar/desconectar.
         val outputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1117,7 +1215,7 @@ class MusicActivity : Activity() {
             setPadding(0, dp(12), 0, 0)
         }
         val (outputIconView, outputDrawn) = promoIconOrSymbol(
-            PromoIcon.SPEAKER, pal.accent, 20, "Salida", 12f
+            PromoIcon.SPEAKER, pal.accent, 20, L.t("Salida"), 12f
         )
         outputIcon = outputDrawn
         outputLabel = TextView(this).apply {
@@ -1129,14 +1227,14 @@ class MusicActivity : Activity() {
         }
         outputRow.addView(outputIconView)
         outputRow.addView(outputLabel)
-        outputRow.contentDescription = "Salida de audio"
+        outputRow.contentDescription = L.t("Salida de audio")
         body.addView(outputRow)
         updateAudioOutput()
 
         // El resto del alto se reparte: sin hueco muerto abajo.
         body.addView(spacer(1f))
 
-        section("contenedor con desplazamiento", {
+        section(L.t("contenedor con desplazamiento"), {
             root.addView(ScrollView(this).apply {
                 isVerticalScrollBarEnabled = false
                 // fillViewport: en pantallas altas el cuerpo llena el
@@ -1156,7 +1254,7 @@ class MusicActivity : Activity() {
         })
         setContentView(root)
         applySafeSystemBars(lightBars = !pal.dark)
-        section("insets de la pantalla", {
+        section(L.t("insets de la pantalla"), {
             root.requestApplyInsets()
         }, { })
     }
@@ -1204,8 +1302,8 @@ class MusicActivity : Activity() {
                 else View.GONE
         }
         artFrame.contentDescription = if (showingInfo)
-            "Datos de la canción. Tocar para volver a la carátula"
-        else "Carátula. Tocar para ver los datos de la canción"
+            L.t("Datos de la canción. Tocar para volver a la carátula")
+        else L.t("Carátula. Tocar para ver los datos de la canción")
     }
 
     /** Voltea la carátula: datos de la canción <-> carátula. */
@@ -1238,8 +1336,8 @@ class MusicActivity : Activity() {
                 infoPanel.visibility =
                     if (toInfo) View.VISIBLE else View.GONE
                 artFrame.contentDescription = if (toInfo)
-                    "Datos de la canción. Tocar para volver a la carátula"
-                else "Carátula. Tocar para ver los datos de la canción"
+                    L.t("Datos de la canción. Tocar para volver a la carátula")
+                else L.t("Carátula. Tocar para ver los datos de la canción")
                 artFrame.rotationY = -90f
                 artFrame.animate()
                     .rotationY(0f)
@@ -1282,7 +1380,7 @@ class MusicActivity : Activity() {
         noLyricsToastPath = path
         noLyricsToast?.cancel()
         noLyricsToast = Toast.makeText(
-            this, "Esta canción no trae letra",
+            this, L.t("Esta canción no trae letra"),
             Toast.LENGTH_SHORT
         ).also { it.show() }
     }
@@ -1328,8 +1426,8 @@ class MusicActivity : Activity() {
         lyricsIcon?.iconColor = color
         lyricsFallbackText?.setTextColor(color)
         lyricsButton.contentDescription =
-            if (lyricsOn) "Letra de la canción, activada"
-            else "Letra de la canción, desactivada"
+            if (lyricsOn) L.t("Letra de la canción, activada")
+            else L.t("Letra de la canción, desactivada")
     }
 
     /**
@@ -1470,7 +1568,7 @@ class MusicActivity : Activity() {
                 if (line.timeMs != null) {
                     isClickable = true
                     contentDescription =
-                        "Ir a ${formatTime(line.timeMs)}: ${line.text}"
+                        L.t("Ir a {0}: {1}", formatTime(line.timeMs), line.text)
                     setOnClickListener {
                         MusicEngine.seekTo(line.timeMs)
                         syncLyrics(forceScroll = true)
@@ -1590,19 +1688,19 @@ class MusicActivity : Activity() {
         fun add(label: String, value: String?) {
             if (!value.isNullOrBlank()) rows.add(label to value.trim())
         }
-        add("Título", MusicEngine.currentTitle())
-        add("Artista", MusicEngine.currentArtist())
-        add("Álbum", MusicEngine.currentAlbum())
+        add(L.t("Título"), MusicEngine.currentTitle())
+        add(L.t("Artista"), MusicEngine.currentArtist())
+        add(L.t("Álbum"), MusicEngine.currentAlbum())
         add(
-            "Año",
+            L.t("Año"),
             (meta?.releaseYear ?: meta?.recordingYear ?: meta?.year)
                 ?.toString()
         )
-        add("Género", meta?.genre?.toString())
+        add(L.t("Género"), meta?.genre?.toString())
         add(
-            "Pista",
+            L.t("Pista"),
             meta?.trackNumber?.let { track ->
-                meta.totalTrackCount?.let { "$track de $it" }
+                meta.totalTrackCount?.let { L.t("{0} de {1}", track, it) }
                     ?: track.toString()
             }
         )
@@ -1615,26 +1713,156 @@ class MusicActivity : Activity() {
             "WAV" -> "WAV"
             else -> extension.ifEmpty { null }
         }
-        add("Formato", formatName)
+        add(L.t("Formato"), formatName)
         val quality = listOfNotNull(
             format?.let { pcmBitsLabel(it.pcmEncoding) },
             format?.let { sampleRateLabel(it.sampleRate) },
             format?.bitrate?.takeIf { it > 0 }
                 ?.let { "${it / 1000} kbps" },
             when (format?.channelCount) {
-                1 -> "Mono"
-                2 -> "Estéreo"
+                1 -> L.t("Mono")
+                2 -> L.t("Estéreo")
                 else -> format?.channelCount?.takeIf { it > 2 }
-                    ?.let { "$it canales" }
+                    ?.let { L.t("{0} canales", it) }
             }
         ).joinToString(" · ")
-        add("Calidad", quality)
-        if (file.isFile) add("Tamaño", humanSize(file.length()))
+        add(L.t("Calidad"), quality)
+        if (file.isFile) add(L.t("Tamaño"), humanSize(file.length()))
         val duration = MusicEngine.player?.duration ?: 0
-        if (duration > 0) add("Duración", formatTime(duration))
-        if (rows.isEmpty()) return "Sin datos en el archivo."
+        if (duration > 0) add(L.t("Duración"), formatTime(duration))
+        if (rows.isEmpty()) return L.t("Sin datos en el archivo.")
         return rows.joinToString("\n\n") { (label, value) ->
             "$label\n$value"
+        }
+    }
+
+    /**
+     * Menú del botón «+» (v1.1.1): hoja flotante estilo
+     * promo con SOLO dos opciones, añadir a favoritos y
+     * añadir a lista de reproducción. Si la canción ya
+     * es favorita, la primera opción dice «Quitar de
+     * favoritas» (el estado se refleja también en el
+     * tinte del «+» y en el aviso al tocarla).
+     *
+     * La canción se captura al abrir el menú: si cambia
+     * mientras está abierto, se añade la que sonaba.
+     */
+    private fun showAddMenu() {
+        val path = MusicEngine.currentPath() ?: return
+        val title = MusicEngine.currentTitle()
+        val artist = MusicEngine.currentArtist()
+        val artwork = runCatching {
+            MusicEngine.currentArtwork()
+        }.getOrNull()
+        val isFav = runCatching {
+            MusicLibrary.isSongFavorite(this, path)
+        }.getOrDefault(false)
+        showPlumaMenu(
+            title = title,
+            subtitle = artist,
+            thumbnail = artwork,
+            fallbackIcon = PromoIcon.MUSIC,
+            options = listOf(
+                (if (isFav) L.t("Quitar de favoritas")
+                else L.t("Añadir a favoritos")) to {
+                    val fav = MusicLibrary.toggleSongFavorite(
+                        this, path
+                    )
+                    toast(
+                        if (fav) L.t("Añadida a favoritas")
+                        else L.t("Quitada de favoritas")
+                    )
+                    refresh()
+                },
+                L.t("Añadir a lista de reproducción") to {
+                    showAddToPlaylistMenu(path, title, artwork)
+                }
+            )
+        )
+    }
+
+    /**
+     * Segundo menú del «+» (v1.1.1): las listas que ya
+     * existen para elegir una, y «Nueva lista…» para
+     * crearla ahí mismo. Sin listas todavía se salta
+     * directo al diálogo de crear, sin menú vacío.
+     */
+    private fun showAddToPlaylistMenu(
+        path: String, title: String, artwork: Bitmap?
+    ) {
+        val names = runCatching {
+            MusicLibrary.playlistNames(this)
+        }.getOrDefault(emptyList())
+        if (names.isEmpty()) {
+            showCreatePlaylistDialog(path, title)
+            return
+        }
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        names.forEach { name ->
+            options.add(name to {
+                val added = MusicLibrary.addToPlaylist(
+                    this, name, path
+                )
+                toast(
+                    if (added) L.t("Añadida a «{0}»", name)
+                    else L.t("Ya estaba en «{0}»", name)
+                )
+            })
+        }
+        options.add(L.t("Nueva lista…") to {
+            showCreatePlaylistDialog(path, title)
+        })
+        showPlumaMenu(
+            title = L.t("Añadir a lista de reproducción"),
+            subtitle = title,
+            thumbnail = artwork,
+            fallbackIcon = PromoIcon.LIST,
+            options = options
+        )
+    }
+
+    /**
+     * Crear lista sin salir del flujo (v1.1.1; hoja promo
+     * desde v1.1.2, sin diálogo gris): nombre sugerido ya
+     * seleccionado (escribir lo sustituye) y la canción
+     * añadida al confirmar. Nombre vacío o repetido no
+     * cierra la hoja: se marca el error y se corrige ahí.
+     */
+    private fun showCreatePlaylistDialog(
+        path: String, songTitle: String
+    ) {
+        val existing = runCatching {
+            MusicLibrary.playlistNames(this)
+        }.getOrDefault(emptyList())
+        showPlumaNameSheet(
+            title = L.t("Nueva lista"),
+            subtitle = L.t(
+                "Se añadirá «{0}» a la lista nueva.", songTitle
+            ),
+            initial = suggestedPlaylistName(
+                existing, L.t("Mi lista")
+            ),
+            hint = L.t("Nombre de la lista"),
+            positiveLabel = L.t("Crear y añadir"),
+            errorFor = { name ->
+                when {
+                    name.isEmpty() -> L.t(
+                        "Escribe un nombre para la lista"
+                    )
+                    existing.any {
+                        it.equals(name, ignoreCase = true)
+                    } -> L.t("Ya hay una lista con ese nombre")
+                    else -> null
+                }
+            }
+        ) { name ->
+            // addToPlaylist crea la lista si no existe:
+            // crear y añadir es una sola llamada.
+            val added = MusicLibrary.addToPlaylist(this, name, path)
+            toast(
+                if (added) L.t("Añadida a «{0}»", name)
+                else L.t("Ya estaba en «{0}»", name)
+            )
         }
     }
 
@@ -1647,7 +1875,7 @@ class MusicActivity : Activity() {
     private fun showQueue() {
         val paths = MusicEngine.queuePaths
         if (paths.isEmpty()) {
-            toast("La cola está vacía")
+            toast(L.t("La cola está vacía"))
             return
         }
         val current = MusicEngine.currentIndex
@@ -1663,7 +1891,7 @@ class MusicActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         headerRow.addView(TextView(this).apply {
-            text = "Cola de reproducción"
+            text = L.t("Cola de reproducción")
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(pal.text)
@@ -1672,8 +1900,8 @@ class MusicActivity : Activity() {
             )
         })
         headerRow.addView(TextView(this).apply {
-            text = "Cerrar"
-            contentDescription = "Cerrar la cola"
+            text = L.t("Cerrar")
+            contentDescription = L.t("Cerrar la cola")
             isClickable = true
             textSize = 15f
             setTextColor(pal.accent)
@@ -1683,9 +1911,9 @@ class MusicActivity : Activity() {
         panel.addView(headerRow)
         if (MusicEngine.player?.shuffleModeEnabled == true) {
             panel.addView(TextView(this).apply {
-                text = "Aleatorio activado: el orden de " +
-                    "reproducción varía; la lista va en el orden " +
-                    "de la cola."
+                text = L.t("Aleatorio activado: el orden de ") +
+                    L.t("reproducción varía; la lista va en el orden ") +
+                    L.t("de la cola.")
                 textSize = 13f
                 setTextColor(pal.accent)
                 setPadding(0, dp(2), 0, dp(6))
@@ -1702,7 +1930,7 @@ class MusicActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
                 contentDescription =
-                    "Reproducir ${MusicEngine.queueNames.getOrNull(index) ?: File(path).name}"
+                    L.t("Reproducir {0}", MusicEngine.queueNames.getOrNull(index) ?: File(path).name)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
                 if (isCurrent) {
                     background = GradientDrawable().apply {
@@ -1717,13 +1945,57 @@ class MusicActivity : Activity() {
                 }
             }
             row.addView(TextView(this).apply {
-                text = if (isCurrent) "Ahora" else "${index + 1}"
+                text = if (isCurrent) L.t("Ahora") else "${index + 1}"
                 textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(if (isCurrent) pal.accent else pal.muted)
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                // v1.1.1: la columna medía 36 dp y «Ahora»
+                // no cabía, así que se encimaba con el
+                // título. 56 dp le dan sitio, el margen
+                // separa del título y el recorte con «…»
+                // evita el encime con letra grande.
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(56), dp(36)
+                ).apply { marginEnd = dp(4) }
             })
+            // Portada en miniatura (v1.1.2): la carátula
+            // si la canción trae; si no, nota de Pluma.
+            val thumbBox = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(46), dp(46)
+                ).apply { marginEnd = dp(12) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.argb(if (pal.dark) 46 else 30,
+                        Color.red(pal.accent),
+                        Color.green(pal.accent),
+                        Color.blue(pal.accent)))
+                }
+                promoRoundedClip(10)
+            }
+            thumbBox.addView(
+                PromoIconView(this, PromoIcon.MUSIC, pal.accent)
+                    .apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            dp(24), dp(24)
+                        ).apply { gravity = Gravity.CENTER }
+                    }
+            )
+            val thumb = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                visibility = View.GONE
+                contentDescription = null
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            thumbBox.addView(thumb)
+            SongArtwork.load(this, path, null, thumb)
+            row.addView(thumbBox)
             val texts = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -1751,6 +2023,57 @@ class MusicActivity : Activity() {
             texts.addView(detail)
             detailViews.add(detail)
             row.addView(texts)
+            // Asa para reordenar arrastrando (v1.1.0).
+            val handle = TextView(this).apply {
+                text = "≡"
+                textSize = 22f
+                setTextColor(pal.muted)
+                gravity = Gravity.CENTER
+                contentDescription =
+                    L.t("Arrastrar para reordenar")
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(44), dp(52)
+                )
+            }
+            var dragStartY = 0f
+            var dragIndex = index
+            handle.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        dragStartY = event.rawY
+                        dragIndex = rowsBox.indexOfChild(row)
+                        row.elevation = dp(8).toFloat()
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val rowHeight = row.height
+                            .coerceAtLeast(dp(48))
+                        val steps = ((event.rawY - dragStartY) /
+                            rowHeight).toInt()
+                        val target = (dragIndex + steps)
+                            .coerceIn(0, rowsBox.childCount - 1)
+                        if (target != dragIndex &&
+                            target in 0 until rowsBox.childCount
+                        ) {
+                            val from = rowsBox.indexOfChild(row)
+                            rowsBox.removeView(row)
+                            rowsBox.addView(row, target)
+                            MusicEngine.moveQueueItem(from, target)
+                            dragIndex = target
+                            dragStartY = event.rawY
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP,
+                    MotionEvent.ACTION_CANCEL -> {
+                        row.elevation = 0f
+                        refresh()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            row.addView(handle)
             rowsBox.addView(row)
         }
         val scroll = ScrollView(this).apply {
@@ -1827,24 +2150,24 @@ class MusicActivity : Activity() {
         if (!::artistView.isInitialized) return
         val p = MusicEngine.player
         artistView.text = MusicEngine.currentArtist()
-            .ifEmpty { "Artista desconocido" }
+            .ifEmpty { L.t("Artista desconocido") }
         albumView.text = MusicEngine.currentAlbum()
         albumView.visibility =
             if (albumView.text.isEmpty()) View.GONE else View.VISIBLE
         queueView.text = if (MusicEngine.queuePaths.isEmpty()) ""
-            else "Canción ${MusicEngine.currentIndex + 1} de ${MusicEngine.queuePaths.size}"
+            else L.t("Canción {0} de {1}", MusicEngine.currentIndex + 1, MusicEngine.queuePaths.size)
         playIcon?.icon =
             if (MusicEngine.isPlaying) PromoIcon.PAUSE else PromoIcon.PLAY
         playFallbackText?.text =
-            if (MusicEngine.isPlaying) "Pausar" else "Reproducir"
+            if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
         playButton.contentDescription =
-            if (MusicEngine.isPlaying) "Pausar" else "Reproducir"
+            if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
         val shuffleOn = p?.shuffleModeEnabled == true
         shuffleIcon?.iconColor = if (shuffleOn) pal.onAccent else pal.muted
         shuffleButton.background =
             if (shuffleOn) promoPill(this, pal, true) else null
         shuffleButton.contentDescription =
-            if (shuffleOn) "Aleatorio activado" else "Aleatorio apagado"
+            if (shuffleOn) L.t("Aleatorio activado") else L.t("Aleatorio apagado")
         val repeatOn = p != null && p.repeatMode != Player.REPEAT_MODE_OFF
         repeatIcon?.icon =
             if (p?.repeatMode == Player.REPEAT_MODE_ONE)
@@ -1853,9 +2176,9 @@ class MusicActivity : Activity() {
         repeatButton.background =
             if (repeatOn) promoPill(this, pal, true) else null
         repeatButton.contentDescription = when (p?.repeatMode) {
-            Player.REPEAT_MODE_ALL -> "Repetir toda la cola"
-            Player.REPEAT_MODE_ONE -> "Repetir esta canción"
-            else -> "Repetir apagado"
+            Player.REPEAT_MODE_ALL -> L.t("Repetir toda la cola")
+            Player.REPEAT_MODE_ONE -> L.t("Repetir esta canción")
+            else -> L.t("Repetir apagado")
         }
         // Portada: solo se decodifica al cambiar de canción o
         // cuando los metadatos (con la portada) terminan de leerse.
@@ -1875,10 +2198,81 @@ class MusicActivity : Activity() {
             }
         }
         updateEqButton()
+        // «+» según favorita (v1.1.1): teñido en turquesa
+        // si la canción ya está en favoritas, y la
+        // descripción dice el estado para accesibilidad;
+        // el menú ofrece «Quitar de favoritas» en ese caso.
+        val favPath = MusicEngine.currentPath()
+        val isFav = favPath != null && runCatching {
+            MusicLibrary.isSongFavorite(this, favPath)
+        }.getOrDefault(false)
+        addIcon?.iconColor = if (isFav) pal.accent else pal.muted
+        addButton?.contentDescription = if (isFav) {
+            L.t("En favoritas. Quitar de favoritas o añadir a una lista de reproducción")
+        } else {
+            L.t("Añadir a favoritos o a una lista de reproducción")
+        }
+        applyCoverTheme(path)
         // Datos y letra al día con la canción (v0.3.12).
         runCatching { loadSongExtras() }
         updateProgress()
         maybeShowError()
+    }
+
+    /**
+     * Tema según la carátula (v1.1.0): el fondo toma un
+     * degradado oscuro del color medio de la portada, como
+     * las apps de música de verdad. Sin portada, el fondo
+     * promo de siempre. El texto sigue legible: el color
+     * se oscurece antes de pintar.
+     */
+    private fun applyCoverTheme(path: String?) {
+        val root = rootLayout ?: return
+        val art = MusicEngine.currentArtwork()
+        val key = (path ?: "") + ":" + (art?.width ?: 0)
+        if (key == themedArtKey) return
+        themedArtKey = key
+        if (art == null) {
+            root.background = promoBackground(this, pal)
+            window.statusBarColor = pal.bgTop
+            window.navigationBarColor = pal.bgBottom
+            return
+        }
+        val avg = runCatching {
+            val small = android.graphics.Bitmap.createScaledBitmap(
+                art, 16, 16, true
+            )
+            var r = 0L
+            var g = 0L
+            var b = 0L
+            for (x in 0 until 16) for (y in 0 until 16) {
+                val c = small.getPixel(x, y)
+                r += Color.red(c)
+                g += Color.green(c)
+                b += Color.blue(c)
+            }
+            if (small !== art) small.recycle()
+            Triple(
+                (r / 256).toInt(), (g / 256).toInt(),
+                (b / 256).toInt()
+            )
+        }.getOrNull() ?: return
+        fun darken(v: Int, f: Float) = (v * f).toInt()
+            .coerceIn(0, 255)
+        val top = Color.rgb(
+            darken(avg.first, 0.45f), darken(avg.second, 0.45f),
+            darken(avg.third, 0.45f)
+        )
+        val bottom = Color.rgb(
+            darken(avg.first, 0.16f), darken(avg.second, 0.16f),
+            darken(avg.third, 0.16f)
+        )
+        root.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(top, bottom)
+        )
+        window.statusBarColor = top
+        window.navigationBarColor = bottom
     }
 
     /** Botón del ecualizador según esté encendido (v0.3.26). */
@@ -1889,7 +2283,7 @@ class MusicActivity : Activity() {
         eqIcon?.iconColor = if (on) pal.onAccent else pal.accent
         eqLabel?.setTextColor(if (on) pal.onAccent else pal.text)
         button.contentDescription =
-            if (on) "Ecualizador, encendido" else "Ecualizador, apagado"
+            if (on) L.t("Ecualizador, encendido") else L.t("Ecualizador, apagado")
     }
 
     private fun updateProgress() {
@@ -1908,17 +2302,17 @@ class MusicActivity : Activity() {
         if (playIcon != null && playIcon?.icon != wantedIcon) {
             playIcon?.icon = wantedIcon
             playButton.contentDescription =
-                if (MusicEngine.isPlaying) "Pausar" else "Reproducir"
+                if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
         }
         // Lírica sincronizada con la posición (v0.3.12).
         runCatching { syncLyrics() }
-        val wantedSymbol = if (MusicEngine.isPlaying) "Pausar" else "Reproducir"
+        val wantedSymbol = if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
         if (playFallbackText != null &&
             playFallbackText?.text?.toString() != wantedSymbol
         ) {
             playFallbackText?.text = wantedSymbol
             playButton.contentDescription =
-                if (MusicEngine.isPlaying) "Pausar" else "Reproducir"
+                if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
         }
     }
 
@@ -1936,14 +2330,14 @@ class MusicActivity : Activity() {
         if (errorShownFor == path) return
         errorShownFor = path
         AlertDialog.Builder(this)
-            .setTitle("No se pudo reproducir")
-            .setMessage(error)
-            .setPositiveButton("Siguiente canción") { _, _ ->
+            .setTitle(L.t("No se pudo reproducir"))
+            .setMessage(L.t(error))
+            .setPositiveButton(L.t("Siguiente canción")) { _, _ ->
                 MusicEngine.lastError = null
                 MusicEngine.next()
                 MusicEngine.resume()
             }
-            .setNeutralButton("Abrir con otra app") { _, _ ->
+            .setNeutralButton(L.t("Abrir con otra app")) { _, _ ->
                 MusicEngine.lastError = null
                 if (path != null) {
                     openFile(
@@ -1952,10 +2346,10 @@ class MusicActivity : Activity() {
                     )
                 }
             }
-            .setNegativeButton("Cerrar") { _, _ -> MusicEngine.lastError = null }
+            .setNegativeButton(L.t("Cerrar")) { _, _ -> MusicEngine.lastError = null }
             .show()
     }
 
     private fun toast(message: String) =
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, L.t(message), Toast.LENGTH_SHORT).show()
 }

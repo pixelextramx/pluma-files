@@ -36,7 +36,7 @@ object VideoHoldRules {
 
     /**
      * Swipe horizontal en video (v1.0.3; dirección invertida
-     * en v1.0.4 a pedido del autor): deslizar a la izquierda
+     * en v1.0.4 a pedido de Kevin): deslizar a la izquierda
      * = video siguiente (+1), a la derecha = anterior (-1).
      * Exige
      * recorrido y velocidad mínimos y que domine lo

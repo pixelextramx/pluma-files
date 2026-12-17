@@ -46,7 +46,7 @@ internal fun Activity.openScreenSafely(
     true
 } catch (e: Throwable) {
     recordPlumaDiagnostic(this, zone, e)
-    Toast.makeText(this, failureMessage, Toast.LENGTH_LONG).show()
+    Toast.makeText(this, L.t(failureMessage), Toast.LENGTH_LONG).show()
     false
 }
 

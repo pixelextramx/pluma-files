@@ -3,7 +3,7 @@
 //! (UTF-8 / UTF-16LE / UTF-16BE / Latin-1), limita cuánto se carga
 //! de archivos enormes, cuenta líneas y palabras, y busca dentro
 //! del documento devolviendo línea/columna de cada coincidencia.
-//! Solo lectura: este módulo nunca escribe en el archivo de el usuario.
+//! Solo lectura: este módulo nunca escribe en el archivo de Kevin.
 
 use std::fs::File;
 use std::io::Read;
@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn utf8_con_acentos_y_conteos() {
-        let path = temp_file("acentos.txt", "Hola el usuario\nCanción de Molotov\n".as_bytes());
+        let path = temp_file("acentos.txt", "Hola Kevin\nCanción de Molotov\n".as_bytes());
         let doc = read_text_file(path, 1_000_000).unwrap();
         assert_eq!(doc.encoding, "UTF-8");
         assert_eq!(doc.line_count, 2);
@@ -370,13 +370,13 @@ mod tests {
 
     #[test]
     fn busqueda_linea_y_columna() {
-        let text = "Hola el usuario\nla canción de MOLOTOV\notra molotov aquí".to_string();
+        let text = "Hola Kevin\nla canción de MOLOTOV\notra molotov aquí".to_string();
         let hits = search_text(text, "molotov".to_string(), false, 100);
         assert_eq!(hits.len(), 2);
         assert_eq!((hits[0].line, hits[0].column), (2, 15));
         assert_eq!((hits[1].line, hits[1].column), (3, 6));
         // start/length en caracteres: el corte debe dar el texto.
-        let chars: Vec<char> = "Hola el usuario\nla canción de MOLOTOV\notra molotov aquí"
+        let chars: Vec<char> = "Hola Kevin\nla canción de MOLOTOV\notra molotov aquí"
             .chars()
             .collect();
         let s: String = chars[hits[0].start as usize..(hits[0].start + hits[0].length) as usize]

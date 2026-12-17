@@ -802,9 +802,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pluma_core_checksum_func_create_zip(
     ): Int
+    external fun uniffi_pluma_core_checksum_func_create_zip_password(
+    ): Int
     external fun uniffi_pluma_core_checksum_func_extract_archive(
     ): Int
     external fun uniffi_pluma_core_checksum_func_list_archive(
+    ): Int
+    external fun uniffi_pluma_core_checksum_func_epub_open(
     ): Int
     external fun uniffi_pluma_core_checksum_func_read_office_file(
     ): Int
@@ -864,9 +868,13 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pluma_core_fn_func_create_zip(`paths`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,`zipName`: RustBuffer.ByValue,`progress`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_pluma_core_fn_func_create_zip_password(`paths`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`progress`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_pluma_core_fn_func_extract_archive(`path`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`progress`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_pluma_core_fn_func_list_archive(`path`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pluma_core_fn_func_epub_open(`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_pluma_core_fn_func_read_office_file(`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1032,10 +1040,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pluma_core_checksum_func_create_zip() and 0xFFFF) != 9457) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pluma_core_checksum_func_create_zip_password() and 0xFFFF) != 8161) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pluma_core_checksum_func_extract_archive() and 0xFFFF) != 26046) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pluma_core_checksum_func_list_archive() and 0xFFFF) != 59731) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pluma_core_checksum_func_epub_open() and 0xFFFF) != 57073) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pluma_core_checksum_func_read_office_file() and 0xFFFF) != 33329) {
@@ -1674,6 +1688,86 @@ public object FfiConverterTypeEntry: FfiConverterRustBuffer<Entry> {
             FfiConverterBoolean.write(value.`isDir`, buf)
             FfiConverterULong.write(value.`sizeBytes`, buf)
             FfiConverterLong.write(value.`modifiedMs`, buf)
+    }
+}
+
+
+
+data class EpubBook (
+    var `title`: kotlin.String
+    , 
+    var `chapters`: List<EpubChapter>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEpubBook: FfiConverterRustBuffer<EpubBook> {
+    override fun read(buf: ByteBuffer): EpubBook {
+        return EpubBook(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeEpubChapter.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EpubBook) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterSequenceTypeEpubChapter.allocationSize(value.`chapters`)
+    )
+
+    override fun write(value: EpubBook, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterSequenceTypeEpubChapter.write(value.`chapters`, buf)
+    }
+}
+
+
+
+data class EpubChapter (
+    var `title`: kotlin.String
+    , 
+    /**
+     * Texto limpio: sin etiquetas, entidades decodificadas y
+     * párrafos separados por una línea en blanco.
+     */
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEpubChapter: FfiConverterRustBuffer<EpubChapter> {
+    override fun read(buf: ByteBuffer): EpubChapter {
+        return EpubChapter(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EpubChapter) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: EpubChapter, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`text`, buf)
     }
 }
 
@@ -3608,6 +3702,34 @@ public object FfiConverterSequenceTypeEntry: FfiConverterRustBuffer<List<Entry>>
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeEpubChapter: FfiConverterRustBuffer<List<EpubChapter>> {
+    override fun read(buf: ByteBuffer): List<EpubChapter> {
+        val len = buf.getInt()
+        return List<EpubChapter>(len) {
+            FfiConverterTypeEpubChapter.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EpubChapter>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEpubChapter.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EpubChapter>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEpubChapter.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFileItem: FfiConverterRustBuffer<List<FileItem>> {
     override fun read(buf: ByteBuffer): List<FileItem> {
         val len = buf.getInt()
@@ -4099,7 +4221,7 @@ public object FfiConverterSequenceTypeTrashRecord: FfiConverterRustBuffer<List<T
          * Salta la papelera (.PlumaTrash), las miniaturas de Android
          * (carpetas `.thumbnails`, v0.1.11: son ruido que inflaba las
          * categorías; la navegación por carpetas con list_dir sí las
-         * muestra si el usuario entra a mano), Android/data y Android/obb
+         * muestra si Kevin entra a mano), Android/data y Android/obb
          * (relativos a root), los enlaces a carpetas y las carpetas ilegibles.
          * Sin límite artificial de resultados: Kotlin ordena/filtra encima.
          */
@@ -4134,7 +4256,7 @@ public object FfiConverterSequenceTypeTrashRecord: FfiConverterRustBuffer<List<T
 
         /**
          * Busca duplicados exactos bajo `root`. Solo informa; borrar es
-         * decisión de el usuario en la pantalla, siempre a la papelera.
+         * decisión de Kevin en la pantalla, siempre a la papelera.
          */
     @Throws(PlumaException::class) fun `findDuplicates`(`root`: kotlin.String, `callback`: AnalysisCallback?): DuplicateReport {
             return FfiConverterTypeDuplicateReport.lift(
@@ -4189,6 +4311,32 @@ public object FfiConverterSequenceTypeTrashRecord: FfiConverterRustBuffer<List<T
     
 
         /**
+         * Como `create_zip`, pero cada archivo va cifrado con AES-256
+         * (AE-2, sal aleatoria por entrada; feature `aes-crypto` que ya
+         * se usaba para leer). Los nombres quedan visibles, como en todo
+         * ZIP con contraseña; las entradas de carpeta no se cifran.
+         * La contraseña solo vive en memoria durante la llamada.
+         * El progreso va como en `create_zip` (`Option<Box<dyn …>>`):
+         * UniFFI 0.33 no acepta `Arc<dyn ProgressCallback>` para una
+         * callback interface (no compila).
+         */
+    @Throws(PlumaException::class) fun `createZipPassword`(`paths`: List<kotlin.String>, `destDir`: kotlin.String, `name`: kotlin.String, `password`: kotlin.String, `progress`: ProgressCallback?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(PlumaException) { _status ->
+    UniffiLib.uniffi_pluma_core_fn_func_create_zip_password(
+    
+        
+        FfiConverterSequenceString.lower(`paths`),
+        FfiConverterString.lower(`destDir`),
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`password`),
+        FfiConverterOptionalTypeProgressCallback.lower(`progress`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Extrae en `dest_dir` sin sobrescribir. Si el comprimido trae
          * contraseña y falta o es incorrecta, devuelve el error tipado ANTES
          * de extraer nada, para que la pantalla la pida y reintente.
@@ -4223,6 +4371,23 @@ public object FfiConverterSequenceTypeTrashRecord: FfiConverterRustBuffer<List<T
         
         FfiConverterString.lower(`path`),
         FfiConverterOptionalString.lower(`password`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Abre un EPUB y devuelve título y capítulos en orden de lectura,
+         * ya como texto limpio. Capítulos sin texto (portada, páginas de
+         * imagen) se saltan; si no queda ninguno, error claro.
+         */
+    @Throws(PlumaException::class) fun `epubOpen`(`path`: kotlin.String): EpubBook {
+            return FfiConverterTypeEpubBook.lift(
+    uniffiRustCallWithError(PlumaException) { _status ->
+    UniffiLib.uniffi_pluma_core_fn_func_epub_open(
+    
+        
+        FfiConverterString.lower(`path`),_status)
 }
     )
     }

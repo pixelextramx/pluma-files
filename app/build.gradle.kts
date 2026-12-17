@@ -12,10 +12,10 @@ android {
         // Android 11+ : desde ahí existe el permiso "Acceso a todos los archivos".
         minSdk = 30
         targetSdk = 35
-        versionCode = 74
-        versionName = "1.0.5"
+        versionCode = 80
+        versionName = "1.1.3"
 
-        // Solo arm64 (el Motorola del autor y casi todo teléfono actual).
+        // Solo arm64 (el Motorola de Kevin y casi todo teléfono actual).
         ndk {
             abiFilters += "arm64-v8a"
         }

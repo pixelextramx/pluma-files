@@ -2,7 +2,7 @@
 
 **Browse, light as a feather** 🪶
 
-Version **1.0.5** — open source under GPL-3.0
+Version **1.1.3** — open source under GPL-3.0
 (with the UnRAR notice).
 
 A fast, lightweight file explorer for Android: about
@@ -34,8 +34,8 @@ views, bridged with UniFFI.
 - **Archives as folders:** ZIP, RAR and 7z, including
   password-protected ones (ZipCrypto, AES, encrypted
   file names). Extract here or to a new folder, create
-  ZIP choosing the destination, free-space warning
-  before starting.
+  ZIP choosing the destination —with optional AES-256
+  password—, free-space warning before starting.
 - **Music:** FLAC, MP3, AAC, OGG/Opus and WAV with its
   own player, background playback, synced lyrics
   (embedded or `.lrc`) cleaned of technical tags,
@@ -49,8 +49,9 @@ views, bridged with UniFFI.
   double-tap ±10 s, swipe for previous/next and 2× by
   holding the edge.
 - **Readers:** text and code with highlighting (Rust
-  engine), PDF with pinch zoom and a homegrown Rust
-  Office reader for Word, Excel and PowerPoint in a
+  engine), PDF with pinch zoom, EPUB with chapters and
+  adjustable font size, and a homegrown Rust Office
+  reader for Word, Excel and PowerPoint in a
   page-fitted print view, with styled tables.
 - **Images:** viewer with zoom, animated GIF, ICO,
   editor with crop, pen, blur and pixelate saving a
@@ -59,6 +60,30 @@ views, bridged with UniFFI.
   exportable backup of favorites and settings,
   configurable hidden files and a shareable crash
   diagnostic without personal paths.
+- **On-disk index (v1.1.3):** whole-phone search,
+  Recents and Large files answer instantly when the
+  app reopens, without rescanning everything; a
+  background scan reconciles, and a stale or corrupt
+  index discards itself.
+- **Music library (v1.1.2):** your own playlists opening
+  as a page with their songs and cover thumbnails
+  (+ button in the player for favorites/playlists,
+  promo-style sheet to create a playlist),
+  favorites, most played, history, artist/album
+  browsing, listening stats, a drag-to-reorder queue
+  saved across restarts, cover swipe, cover-based
+  theming, smart shuffle, pause/resume fade, gapless
+  playback with crossfade at 0, home-screen widget and
+  Android Auto.
+- **Navigation (v1.1.0):** fast-scroll side bar with a
+  date bubble in photos, fingerprint-locked folders,
+  dual panel on tablets and home-screen folder
+  shortcuts.
+- **Language, tags and batch rename:** full Spanish and
+  English UI with a home-screen language picker, color
+  tags for files and folders with a color filter (kept
+  in backups) and batch renaming with pattern and
+  numbering.
 
 ## Requirements
 

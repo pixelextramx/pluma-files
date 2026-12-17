@@ -1,4 +1,102 @@
-# Pluma Files — v1.0.5
+# Pluma Files — v1.1.3
+
+**v1.1.3: paquete seguro de la auditoría.** Sin
+cambios visibles ni permisos nuevos: el índice de
+búsqueda se guarda en disco (carpeta privada de la
+app, comprimido) para que buscar en todo el teléfono,
+Recientes y Archivos grandes respondan al instante al
+reabrir la app, sin re-escanear decenas de miles de
+archivos; detrás corre igual el escaneo que reconcilia
+lo nuevo o borrado, y un índice de más de 7 días, con
+fecha futura o corrupto se descarta solo. Invalidar a
+medio escaneo ya no se pierde. Limpieza: fuera el
+`libsevenz_rust2.so` huérfano de la fuente y
+`Cargo.toml` ya dice GPL-3.0-only y versión 1.1.3.
+Regla de arquitectura: MainActivity se frena, lo nuevo
+va a su zona (esta vez, `SearchIndex.kt`). Sin
+compresión de APK ni ofuscación. Pruebas: Rust 78/78
+y Kotlin 454/454, humo de reproducción completo.
+
+**v1.1.2: listas de música como página y portadas en
+miniatura.** De las capturas de Kevin: fuera el icono
+de play que sobraba en Artistas, Álbumes y Listas;
+crear y renombrar listas ya no usa el diálogo gris,
+sino la hoja inferior estilo promo de la app (nombre
+sugerido seleccionado y validación sin cerrar); tocar
+una lista —o un artista/álbum— la abre como página con
+todas sus canciones y botón «Reproducir todo», y el
+menú de la lista (reproducir, abrir, renombrar, borrar)
+sale al mantenerla presionada. Las canciones salen con
+su portada en miniatura a la izquierda si traen
+carátula —en la lista abierta, Favoritas, Más
+escuchadas, Historial, artista/álbum y la cola— y con
+el icono de nota de Pluma si no; las listas y los
+artistas/álbumes llevan la portada de su primera
+canción. Sin permisos nuevos. Pruebas: Rust 78/78 y
+Kotlin 446/446, humo de reproducción completo.
+
+**v1.1.1: correcciones de v1.1.0 y botón + en el
+reproductor.** De los videos de Kevin: nombres ya no se
+enciman con tamaño/fecha; la burbuja de fecha de la barra
+lateral cabe en pantalla y se lee; la barra ya no tapa los
+tres puntos; miniaturas visibles primero al desplazar
+(cola LIFO acotada); pestañas de Música en orden fijo sin
+que el menú se regrese y Música abre en Listas; sin icono
+de play en Estadísticas; metadatos tipo código/unknown se
+muestran como desconocido o se rescatan de la carpeta, sin
+mega-grupos; historial sin repetidas seguidas; «Ahora» ya
+no se encima en la cola. Nuevo: corazón sustituido por
+botón + (parejo con el de letra, igual que el de cola;
+fila de reproducción intacta) con menú flotante de solo
+dos opciones —añadir a favoritos y añadir a lista de
+reproducción—, segundo menú con las listas y crear lista
+ahí mismo con nombre sugerido seleccionado y la canción
+añadida. Sin permisos nuevos. Pruebas: Rust 78/78 y
+Kotlin 441/441, humo de reproducción completo.
+
+**v1.1.0: el reproductor como app aparte y navegación
+nueva.** Biblioteca de música propia (listas de
+reproducción, favoritas con corazón, más escuchadas,
+historial, navegar por artista y álbum y estadísticas),
+cola que se reordena arrastrando y se guarda al cerrar
+la app para continuar donde iba, deslizar la carátula
+para cambiar de canción, temas de color según la
+carátula, aleatorio inteligente que no repite artista
+seguido, fundido suave al pausar/reanudar, reproducción
+sin pausa entre canciones con el crossfade en 0
+(gapless), widget en la pantalla de inicio y Android
+Auto. Sin temporizador para dormir y sin ecualizador
+por salida (decisión de Kevin). Además: bloquear
+carpetas con huella (permiso nuevo USE_BIOMETRIC),
+doble panel en tablet/pantalla ancha, accesos rápidos a
+carpetas en la pantalla de inicio y barra lateral de
+desplazamiento rápido en listas, con burbuja de fecha
+en fotos y videos. Pruebas: Rust 78/78 y Kotlin
+388/388, humo de reproducción completo.
+
+**v1.0.7: hotfix de cierre al restaurar posición.**
+Diagnóstico real de Kevin en v1.0.6: si la lista quedaba
+vacía o encogía justo al restaurar el ancla de scroll,
+la app cerraba (getItemId sobre lista vacía). Guarda en
+la restauración y en los adaptadores, con prueba de
+regresión. Además, cada diagnóstico se guarda también en la
+carpeta «Pluma Files Diagnostics» de la raíz del
+teléfono (se crea al generar el primer txt), con
+fecha/hora y sin sobrescribir. Sin permisos nuevos.
+
+**v1.0.6: inglés, EPUB, ZIP con contraseña, etiquetas
+y renombrado en lote.** Cinco mejoras pedidas por Kevin:
+(1) la app completa en inglés, con selector
+Español/English en Inicio que se guarda para la próxima
+apertura (859 textos traducidos); (2) lector EPUB propio
+(motor Rust) con capítulos y tamaño de letra ajustable;
+(3) «Comprimir en ZIP» puede cifrar con contraseña
+AES-256; (4) etiquetas de colores para archivos y
+carpetas, con filtro por color en Inicio y guardadas en
+el respaldo; (5) renombrado en lote con patrón y
+numeración («Foto {n}» → «Foto 1», «Foto 2»…). Sin
+permisos nuevos. Pruebas: Rust 78/78 y Kotlin 359/359,
+humo de reproducción completo.
 
 **v1.0.5: «Álbumes» ya no se duplica.** En Imágenes y
 Videos, con un álbum abierto salían dos pastillas
@@ -7,7 +105,7 @@ al tocarla. Sin permisos nuevos. Pruebas: Rust 74/74 y
 Kotlin 314/314.
 
 **v1.0.4: hojas sin brinco y swipe de video invertido.**
-Corrección del autor sobre v1.0.3: al bajar las hojas
+Corrección de Kevin sobre v1.0.3: al bajar las hojas
 lentamente con swipe down brincaban; ahora siguen el
 dedo 1:1 sin saltos (coordenadas de pantalla y umbral
 de arrastre descontado). En video se invierte el swipe:
@@ -16,7 +114,7 @@ permisos nuevos. Pruebas: Rust 74/74 y Kotlin 314/314,
 humo de reproducción completo.
 
 **v1.0.3: hojas que se bajan con swipe down.** Pedido de
-el autor: menú de archivo, «Ordenar por», Tema, «Comprimir
+Kevin: menú de archivo, «Ordenar por», Tema, «Comprimir
 en ZIP», cola de reproducción y demás hojas promo se
 arrastran hacia abajo siguiendo el dedo y se cierran al
 bajar un cuarto de su alto (con tope en hojas altas) o
@@ -25,7 +123,7 @@ animadas. No roba el scroll interno cuando la lista aún
 puede subir, ni toques en botones, opciones o el campo
 de nombre. En video, swipe a la izquierda = video
 anterior y a la derecha = siguiente (dirección corregida
-por el autor), con indicador breve del nombre; no rompe el
+por Kevin), con indicador breve del nombre; no rompe el
 doble toque ±10 s, el borde 2× ni el toque de controles.
 Sin permisos nuevos. Pruebas: Rust 74/74 y
 Kotlin 313/313, humo de reproducción completo.
@@ -42,7 +140,7 @@ accesibilidad. Sin cambios de funciones ni permisos
 nuevos. Pruebas: Rust 74/74 y Kotlin 306/306.
 
 **v1.0.1: doble toque ±10 s en video.** Ajuste de
-el autor: regresa el doble toque a izquierda/derecha del
+Kevin: regresa el doble toque a izquierda/derecha del
 video para retroceder/adelantar 10 s, con indicador
 breve «-10 s»/«+10 s» y sin botones ±10. Se conserva
 mantener el borde para 2×, los controles transparentes
@@ -68,7 +166,7 @@ pruebas Rust y Kotlin, humo de reproducción y APK
 verificado. Sin permisos nuevos.
 
 **v0.3.42: controles de video como los de música
-y transparentes.** Ajustes del autor: fuera el doble toque
+y transparentes.** Ajustes de Kevin: fuera el doble toque
 −10 s/+10 s y los botones −10s/+10s del reproductor de
 video. Quedan anterior y siguiente dibujados (icono 34)
 a los lados del play/pausa circular degradado grande
@@ -83,7 +181,7 @@ audio/subtítulos. Pruebas: Rust 74/74 y Kotlin 302/302,
 humo de reproducción completo. Sin permisos nuevos.
 
 **v0.3.41: vistas Office fijas + video x2 por
-borde.** Ajustes del autor: PowerPoint solo vista de
+borde.** Ajustes de Kevin: PowerPoint solo vista de
 lectura, Excel vista de impresión predeterminada y fija,
 Word igual que ya estaba; sin botones Lectura/Impresión
 en ninguno. Las tablas modeladas de Excel (estilo de
@@ -115,7 +213,7 @@ por ruta de v0.3.2. Adaptadores con ids estables por
 ruta en vez de por índice. Aplica en categorías,
 carpetas, álbumes, pestañas, Recientes, Grandes,
 Favoritos, Papelera, comprimidos y resultados de
-búsqueda. Además, pedido del autor: bajo el botón
+búsqueda. Además, pedido de Kevin: bajo el botón
 Ecualizador, indicador de salida de audio con icono
 dibujado y texto claro (Bluetooth con su nombre si
 Android lo da, audífonos con cable/USB, altavoz del
@@ -128,7 +226,7 @@ Kotlin 299/299, humo de reproducción completo.
 Sin permisos nuevos.
 
 **v0.3.39: limitador lookahead sin multibanda.**
-Corrección de fondo aprobada por el autor tras el análisis
+Corrección de fondo aprobada por Kevin tras el análisis
 externo que trajo: fuera la compresión multibanda
 Linkwitz-Riley de v0.3.28–0.3.38, donde la energía de
 los medios decidía la ganancia de graves/agudos y la
@@ -145,7 +243,7 @@ los refuerzos viejos volvería a pedir reducción de
 ganancia constante sobre señal caliente (Rock ya sube
 el RMS ~+4 dB); su carácter se conserva y el espectro
 cambia claro frente a plano, probado. Además, tocar
-un preajuste enciende el EQ (el autor reportó en v0.3.38
+un preajuste enciende el EQ (Kevin reportó en v0.3.38
 que se activaba pero no se escuchaba el efecto; con el
 EQ apagado el preajuste no sonaba) y hay prueba de
 aplicar en vivo encendiendo/apagando a mitad de
@@ -158,7 +256,7 @@ Rust 73/73 y Kotlin 289/289, humo de reproducción
 completo. Sin permisos nuevos.
 
 **v0.3.35: volumen completo restaurado.**
-el autor notó las canciones más bajas desde la versión
+Kevin notó las canciones más bajas desde la versión
 anterior y preguntó por un normalizador: no había
 (solo limitador) y decidió que nada de normalizador.
 Causas corregidas: (1) el duck de otra app (volumen a
@@ -195,7 +293,7 @@ de todos modos porque el ZIP suele encoger—; (16)
 barrido de temporales huérfanos al arrancar: solo el
 cacheDir propio, entradas de primer nivel con más de un
 día, nunca la caché de portadas vigente ni archivos de
-el autor, en segundo plano; (12) cifras del diagnóstico
+Kevin, en segundo plano; (12) cifras del diagnóstico
 más legibles para compartir (miles con separador y
 segundos junto a los ms), listas para medir arranque,
 escaneo y memoria reales del Motorola. Reglas puras
@@ -223,7 +321,7 @@ completo antes de entregar. Pruebas: Rust 67/67 y
 Kotlin 271/271. Sin permisos nuevos.
 
 **v0.3.32: paquete seguro de la auditoría con Gemini y
-skills.** el autor eligió aplicar el paquete seguro
+skills.** Kevin eligió aplicar el paquete seguro
 (puntos 2 + 11 + 12 + 16), sin cambio visible salvo
 rendimiento. (2) Búsqueda en sitio a su zona
 `SearchScreens.kt` (378 líneas, funciones de extensión,
@@ -253,7 +351,7 @@ de medición, 5 de humo). Sin permisos nuevos.
 
 # Pluma Files — v0.3.31
 
-**v0.3.31: letra sin líneas codificadas.** el autor confirmó
+**v0.3.31: letra sin líneas codificadas.** Kevin confirmó
 que la música ya suena («Ándale ahora sí») y mandó captura
 de «EoO» (Bad Bunny): la letra sincronizada alternaba la
 línea cantada en español con su traducción codificada en
@@ -267,7 +365,7 @@ alternada; si toda la letra viene codificada, se muestra
 decodificada. Aplica en `.lrc`, incrustada y SYLT, con o
 sin tiempo de línea. Pruebas: Rust 67/67 y Kotlin 239/239
 (4 regresiones con los ejemplos de la captura, solo
-Base64 decodificado y palabra legítima conservada). Además, el autor reportó que
+Base64 decodificado y palabra legítima conservada). Además, Kevin reportó que
 las canciones se paran cuando debería entrar la otra con
 el crossfade: el reproductor que salía quedaba de reserva
 con manejo de foco propio; en el siguiente empalme pedía
@@ -284,7 +382,7 @@ nuevos.
 
 # Pluma Files — v0.3.30
 
-**v0.3.30: causa raíz del silencio.** el autor reportó que
+**v0.3.30: causa raíz del silencio.** Kevin reportó que
 v0.3.29 seguía sin reproducir ninguna canción, mismo
 aviso en la lista. Diff completo v0.3.27→v0.3.28→v0.3.29
 y bytecode de Media3 1.8.0: `ExoPlayerImpl.setShuffleOrder`
@@ -310,7 +408,7 @@ Pruebas: Rust 67/67 y Kotlin 233/233.
 
 # Pluma Files — v0.3.29
 
-**v0.3.29: la música vuelve a sonar.** el autor reportó que
+**v0.3.29: la música vuelve a sonar.** Kevin reportó que
 en v0.3.28 ninguna canción o audio se podía reproducir.
 Causa: la apertura cargaba los dos reproductores del
 crossfade y el foco de audio manual decidía si la
@@ -387,7 +485,7 @@ Eslogan: *«Navega, ligero como una pluma»*
 ## Qué trae esta versión
 
 **v0.3.38: preajustes y barra de Graves sin
-aplanar.** el autor oía que al activar el EQ con
+aplanar.** Kevin oía que al activar el EQ con
 preajustes se aplanaba todo y que la barra de Graves
 no aumentaba los bajos, los aplanaba. Dos causas:
 (1) la ganancia de suma del limitador (v0.3.37)
@@ -416,7 +514,7 @@ la cresta. Pruebas: Rust 72/72 y Kotlin 289/289,
 humo de reproducción completo. Sin permisos nuevos.
 
 **v0.3.37: bajos sin saturar con el EQ encendido.**
-el autor reportó bajos saturados con el ecualizador
+Kevin reportó bajos saturados con el ecualizador
 activado, aun con graves en 0. Causa: el ataque de
 1 ms del limitador por bandas dejaba pasar las
 crestas de graves y caían en el techo blando de
@@ -438,7 +536,7 @@ a la entrada. Pruebas: Rust 70/70 y Kotlin
 permisos nuevos.
 
 **v0.3.36: EQ encendido ya no suena más bajo.**
-el autor confirmó en v0.3.35: con el ecualizador apagado
+Kevin confirmó en v0.3.35: con el ecualizador apagado
 suena fuerte, encendido suena bajo. Auditoría de
 ganancia etapa por etapa: preamp 0 dB = x1, bandas y
 tono en 0 = identidad, ancho 100 y balance 0 =
@@ -457,7 +555,7 @@ Regla con prueba obligatoria: EQ encendido en plano
 suena igual que apagado (RMS a menos de ~0.1 dB del
 bypass, señal caliente) y con refuerzos no baja el
 volumen percibido. Sin normalizador, como pidió
-el autor. Pruebas: Rust 68/68 y Kotlin 287/287, humo de
+Kevin. Pruebas: Rust 68/68 y Kotlin 287/287, humo de
 reproducción completo. Sin permisos nuevos.
 
 **v0.3.17 (nuevo): PowerPoint ya no sale en blanco y hojas
@@ -521,7 +619,7 @@ de tabla, estilos Excel, formas de diapositiva), no el
 motor de Microsoft Office: no promete pixel-perfect y
 gráficos/formas complejas pueden verse simplificados.
 Además, **auditoría completa de emoticones** pedida por
-el autor: ningún icono de acción de la app es ya un emoticón.
+Kevin: ningún icono de acción de la app es ya un emoticón.
 Categorías, accesos, encabezados, lupa de búsqueda,
 álbumes, favoritos, selección, menús, papelera, duplicados,
 mapa de espacio, reproductores de música y video, editor,
@@ -592,7 +690,7 @@ tres archivos de prueba que van junto a la APK
 documento tuyo real desde Documentos.
 
 **v0.3.14: aviso falso de letra corregido.** En
-la captura del autor en v0.3.13, Instant Crush mostraba la
+la captura de Kevin en v0.3.13, Instant Crush mostraba la
 letra limpia sobre la carátula traslúcida pero abajo salía
 «Esta canción no trae letra». La causa era una carrera: al
 abrir o cambiar de canción, Pluma buscaba la letra antes de
@@ -614,7 +712,7 @@ En el teléfono: abre Instant Crush, pulsa el micrófono
 desde el inicio y la letra debe salir sin el aviso de abajo.
 
 **v0.3.13: volteo que regresa y letra por
-palabra.** Dos arreglos tras las capturas del autor en
+palabra.** Dos arreglos tras las capturas de Kevin en
 v0.3.12. **Volteo:** pulsar la carátula mostraba los datos,
 pero pulsar de nuevo no regresaba: la cara de datos es un
 panel desplazable (ScrollView) que se tragaba el toque para
@@ -626,7 +724,7 @@ la apaga y vuelve a la carátula; tocar una línea sigue
 saltando a ese tiempo), y el estado no se queda pegado si
 la animación se interrumpe, si se enciende la letra a mitad
 de volteo o si cambia la canción. **Letra mejorada:** los
-FLAC del autor traen letra con marcas por palabra/sílaba
+FLAC de Kevin traen letra con marcas por palabra/sílaba
 `<00:18.215>Ça <00:18.421>y …` y prefijos de voz `v1:` por
 línea, y se mostraban crudos. El parser ahora reconoce las
 marcas `<mm:ss.mmm>` dentro de la línea, las quita del
@@ -646,7 +744,7 @@ de micrófono la letra debe salir limpia, sin marcas ni
 `v1:`, con la palabra actual resaltada.
 
 **v0.3.12: solo la barra de progreso.** En la
-captura del autor en v0.3.11 el diseño ya abría y las
+captura de Kevin en v0.3.11 el diseño ya abría y las
 pastillas ya no estaban, pero el pulgar en 0:00 seguía
 cortado a la mitad en el borde izquierdo: el respiro de
 v0.3.11 compensaba sacando la barra con márgenes negativos
@@ -662,7 +760,7 @@ tramo turquesa desde el inicio y arrastre preciso a los
 extremos. Igual en el reproductor de video, que comparte
 la pieza. Sin funciones nuevas ni permisos nuevos.
 
-Además, a pedido del autor en la misma versión, el
+Además, a pedido de Kevin en la misma versión, el
 reproductor de música suma tres cosas. **Volteo de datos:**
 pulsar la carátula la voltea (animación flip) y muestra
 título, artista, álbum, año, género, pista, formato y
@@ -699,7 +797,7 @@ micrófono para la letra y el de lista junto al bucle para
 la cola.
 
 **v0.3.11: causa raíz del reproductor corregida
-con el diagnóstico real del autor.** El txt compartido desde
+con el diagnóstico real de Kevin.** El txt compartido desde
 v0.3.10 dio el error exacto: `NullPointerException` en
 `PhoneWindow.getInsetsController`, sección «barras del
 sistema», al construir `MusicActivity`. Se pedía
@@ -719,7 +817,7 @@ lectores de texto/PDF. El diagnóstico y las secciones
 protegidas se conservan como red, pero ya no deben
 dispararse por esta causa. Sin permisos nuevos.
 
-Además, a pedido del autor con el diseño ya abriendo:
+Además, a pedido de Kevin con el diseño ya abriendo:
 **barra de progreso arreglada** — el pulgar quedaba cortado
 a la mitad en el borde izquierdo al inicio; ahora la barra
 lleva respiro horizontal de un radio de pulgar compensado
@@ -741,7 +839,7 @@ controles.
 **v0.3.10: el reproductor ya no cae a modo simple
 sin decir por qué.** En v0.3.9 la red de seguridad funcionó
 («El reproductor se abrió en modo simple» en el Motorola de
-el autor), pero el diseño promo seguía fallando al construirse
+Kevin), pero el diseño promo seguía fallando al construirse
 en su teléfono y el modo simple no puede ser la solución.
 Investigación: se comparó v0.3.6 (funcionaba) contra v0.3.7
 (se cerraba) y se revisó el dex del APK v0.3.9 — casts,
@@ -765,7 +863,7 @@ para compartir el diagnóstico. El progreso con capas
 también quedó protegido en el reproductor de video.
 Sin funciones nuevas ni permisos nuevos.
 
-**v0.3.9: álbumes y música arreglados.** el autor
+**v0.3.9: álbumes y música arreglados.** Kevin
 reportó con capturas en v0.3.8: (1) la cuadrícula de
 álbumes de Imágenes y Videos salía con tarjetas vacías
 oscuras, sin portada, sin nombre ni conteo, y con botón ▶
@@ -796,7 +894,7 @@ audio la app se cerraba.
   notificación) y el dibujo de iconos va protegido.
 - Sin funciones nuevas ni permisos nuevos.
 
-**v0.3.8: hotfix de etiqueta de versión.** el autor
+**v0.3.8: hotfix de etiqueta de versión.** Kevin
 instaló la v0.3.7 y el pie de Inicio decía «Pluma Files
 0.3.5»: la cadena visible quedó sin actualizar desde v0.3.5
 aunque el versionCode sí subió. Ahora la versión mostrada
@@ -806,7 +904,7 @@ al ensamblar, así no puede volver a quedarse atrasada. Sin
 otros cambios: todo lo de v0.3.7 sigue igual.
 
 **v0.3.7: ajuste del reproductor de música tras la
-capturas del autor («se ve feo así», «Galería también, iconos
+capturas de Kevin («se ve feo así», «Galería también, iconos
 muy pequeños» y «Editar igual, iconos muy pequeños»).**
 Música, mini-reproductor, visor de imágenes y editor; el
 video no se toca.
@@ -865,7 +963,7 @@ Edita una foto y revisa herramientas, deshacer/rehacer,
 subtítulo completo y los 9 colores sin corte.
 
 **v0.3.6: rediseño visual estilo promo en
-reproductores, editor y galería.** el autor vio las imágenes
+reproductores, editor y galería.** Kevin vio las imágenes
 promocionales y pidió ese aspecto en la app real: «se ve más
 bonito el reproductor y el editor que pusiste en tus
 imágenes», y después también la galería. Es solo piel nueva,
@@ -915,7 +1013,7 @@ encabezado de la app. Accesibilidad conservada: etiquetas en
 español y áreas táctiles de 44 dp o más.
 
 **v0.3.5: buscador de duplicados + mapa de
-espacio.** el autor eligió estas dos herramientas; Pluma no va
+espacio.** Kevin eligió estas dos herramientas; Pluma no va
 a Play Store. En **Inicio → Accesos** aparecen
 **«👯 Duplicados»** y **«🗺️ Mapa de espacio»**.
 
@@ -930,7 +1028,7 @@ enlaces y archivos vacíos, y un enlace duro cuenta una sola
 vez. Los resultados van por grupo, ordenados por **espacio
 recuperable**, con miniatura o icono, nombre, tamaño, fecha y
 carpeta de cada copia. Tocar una copia la abre según su tipo.
-Solo se mueve a la **papelera** lo que el autor marque con la
+Solo se mueve a la **papelera** lo que Kevin marque con la
 casilla y confirme; nunca hay borrado automático ni
 permanente. Si marca la última copia de un grupo, Pluma avisa
 antes de marcarla y la confirmación final repite la
@@ -962,7 +1060,7 @@ Deshacer; entra al Mapa, baja a la carpeta más pesada y
 vuelve sin perder tu lugar.
 
 **v0.3.4: pulido interno, primera zona de
-arquitectura.** el autor eligió «seguir puliendo por dentro».
+arquitectura.** Kevin eligió «seguir puliendo por dentro».
 Sin cambios visibles ni funciones nuevas: misma pantalla,
 mismo comportamiento. La primera rebanada es el **catálogo**
 (punto 2 de la auditoría): las listas y conteos de
@@ -989,7 +1087,7 @@ partir la pantalla principal por áreas (Inicio, lista,
 selección), una por versión.
 
 **v0.3.3: paquete seguro de la auditoría (puntos 3,
-4, 9, 14 y 17).** el autor pidió «todo lo seguro» en una versión
+4, 9, 14 y 17).** Kevin pidió «todo lo seguro» en una versión
 y que se testeara el APK ya construido. Sin partir la pantalla
 principal ni catálogo único todavía. Lo que trae:
 (3) **Frontera Kotlin↔Rust blindada:** todo número que viene
@@ -1021,7 +1119,7 @@ se regenera sola.
 Sin permisos nuevos ni funciones nuevas: es la misma app,
 más ligera y más difícil de cerrar por accidente.
 
-**v0.3.2: la lista recuerda dónde estabas.** el autor
+**v0.3.2: la lista recuerda dónde estabas.** Kevin
 reportó que al seleccionar varios archivos o al volver de
 visualizar uno, la lista se regresaba hasta el primer archivo.
 Causa: cada cambio de pantalla reconstruye la lista desde cero
@@ -1139,12 +1237,12 @@ entra también en la categoría **Imágenes** (el escaneo Rust
 lo cuenta y lista; el conteo instantáneo de MediaStore puede
 no traerlo y se empareja al reconciliar) y con miniatura en
 las listas. No se edita en Pluma (el editor lo avisa). El
-SVG sigue abriéndose con otra app: el autor pidió solo ICO.
+SVG sigue abriéndose con otra app: Kevin pidió solo ICO.
 Archivo de prueba: `pluma-prueba-icono.ico` (16 a 256 px).
 Sin permisos nuevos.
 
 **v0.2.9: arreglo urgente del visor + editor de
-imágenes.** el autor reportó «Pluma Files continúa fallando» al
+imágenes.** Kevin reportó «Pluma Files continúa fallando» al
 abrir imágenes webp/jpg/png en el visor v0.2.8. Causa raíz:
 la galería viajaba completa en el Intent (rutas + nombres de
 las **30,457** imágenes de su categoría ≈ **4.5-5.7 MiB** en
@@ -1232,7 +1330,7 @@ se llaman igual, un sufijo corto con la carpeta padre las
 distingue). Sin permisos nuevos.
 
 **v0.2.6: arreglo del lector de texto + sin rutas en
-las listas.** el autor reportó que al abrir un `.txt` (y cualquier
+las listas.** Kevin reportó que al abrir un `.txt` (y cualquier
 texto/código; el PDF sí abría) la app se cerraba. Causa raíz:
 el subtítulo del lector pasaba los conteos de líneas/palabras
 (tipo `UInt` de Kotlin, que **no** es un `Number` de Java) a
@@ -1246,7 +1344,7 @@ mostrar un texto (y también el PDF) ahora muestra aviso en
 español con «Abrir con otra app» en vez de cerrar Pluma.
 
 Y **sin rutas en las listas**: A petición de
-el autor, el subtítulo de cada archivo ya **no muestra su ruta**
+Kevin, el subtítulo de cada archivo ya **no muestra su ruta**
 (antes «4.0 MB · hace 1 min · /Download»): ahora es solo
 **«tamaño · tiempo relativo»** en categorías, carpetas,
 búsqueda, **Recientes**, **Archivos grandes** y cuadrícula, y
@@ -1419,7 +1517,7 @@ quitó código sin usar de la app y de Kotlin/JNA.
 **v0.1.12: elegir dónde guardar el ZIP al comprimir.**
 Antes, desde una categoría o búsqueda, el ZIP se guardaba en la
 carpeta del primer archivo seleccionado sin avisar (sorprendió a
-el autor). Ahora el diálogo **Comprimir en ZIP** muestra el nombre
+Kevin). Ahora el diálogo **Comprimir en ZIP** muestra el nombre
 editable y la **carpeta destino** («Guardar en: …») con botón
 **Cambiar carpeta…**, que abre el mismo selector de destino de
 copiar/mover (con crear carpeta y subir de nivel); al tocar
@@ -1437,7 +1535,7 @@ carpetas `.thumbnails` (miniaturas que genera Android, p. ej.
 `/Pictures/.thumbnails` y `/Movies/.thumbnails`) ya no cuentan ni
 aparecen en **Imágenes, Videos, Audio, Documentos, Descargas y
 APK**, ni en **Recientes** y **Archivos grandes**: en el Motorola de
-el autor inflaban Imágenes a 37579 con archivos que no son fotos
+Kevin inflaban Imágenes a 37579 con archivos que no son fotos
 suyas. El filtro va en las dos rutas para que conteo y lista
 coincidan: conteos rápidos de MediaStore (filtro por
 `relative_path`) y escaneo Rust de respaldo (salta esas carpetas,
@@ -1448,7 +1546,7 @@ entras a mano a una carpeta `.thumbnails`, la ves normal con su
 contenido. Los conteos guardados por versiones anteriores (con
 miniaturas) se descartan al actualizar y se recalculan solos.
 
-**v0.1.10: dos correcciones de las capturas del autor**
+**v0.1.10: dos correcciones de las capturas de Kevin**
 buscando «molotov» en Audio. (1) El subtítulo de categorías,
 Recientes, Archivos grandes y Papelera ya muestra el **conteo real
 de la lista mostrada**: antes el encabezado se dibujaba antes de que
@@ -1482,7 +1580,7 @@ carpetas `.nomedia` o con tipos raros como `.md`/`.json` según cómo
 los haya clasificado Android); si difiere, se corrige solo cuando el
 escaneo termina.
 
-**v0.1.8: nuevo eslogan elegido por el autor:**
+**v0.1.8: nuevo eslogan elegido por Kevin:**
 «Navega, ligero como una pluma» (antes «Tus archivos, ligeros como
 una pluma»), en el encabezado del Inicio, la pantalla de permiso,
 la maqueta y el plan técnico. Sin cambios de funciones.
@@ -1493,7 +1591,7 @@ resalte sobre el azul oscuro. El **icono de la app** (launcher) queda
 **sin borde blanco**, conservando el recorte sin esquinas blancas.
 Sin cambios de funciones.
 
-**v0.1.6: más ajustes visuales pedidos por el autor.** Los iconos
+**v0.1.6: más ajustes visuales pedidos por Kevin.** Los iconos
 de arriba (lista/cuadrícula, orden, ＋, refrescar, tema, papelera,
 volver) van más grandes y con área táctil cómoda de 48dp. El **cuadro
 de búsqueda** «🔍 Buscar archivos…» ya no es solo del Inicio: está bajo
@@ -1505,7 +1603,7 @@ transparencia real) y lleva un **borde blanco fino** para resaltar sobre
 el encabezado oscuro (en la v0.1.6 también fue al icono de la app;
 la v0.1.7 lo dejó solo dentro de la app). Sin cambios de funciones.
 
-**v0.1.5: ajustes visuales pedidos por el autor.** Los botones de
+**v0.1.5: ajustes visuales pedidos por Kevin.** Los botones de
 extraer de un comprimido ahora van parejos (misma altura y ancho, texto
 centrado: **Extraer aquí** / **En carpeta nueva**), igual que los botones
 del selector de destino al copiar/mover. En el Inicio hay un **cuadro de
@@ -1588,7 +1686,7 @@ estado en ninguna pantalla.
 Requiere Android 11 o más nuevo y procesador arm64 (casi todo teléfono
 actual, incluido el Motorola Edge 60 Pro).
 
-## Cómo instalar (el autor)
+## Cómo instalar (Kevin)
 
 1. Descarga `pluma-files-v0.3.3.apk` en el teléfono. Ojo: el archivo debe
    terminar en **.apk**; si se descarga sin extensión, renómbralo
@@ -1897,7 +1995,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   Se verificó aquí: pruebas Kotlin en JVM, tests Rust,
   badging/permisos/firma/zipalign del APK final, dex y
   manifiesto. En esta máquina no hay emulador ni KVM, así que
-  el arranque y la navegación reales los confirmal autor en su
+  el arranque y la navegación reales los confirma Kevin en su
   Motorola. Las miniaturas de MediaStore dependen de que
   Android haya indexado el archivo; si no, Pluma decodifica
   como antes. La caché de portadas vive en la caché de la app
@@ -1909,7 +2007,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   nuevo): con 30 mil imágenes agrupar es rápido y las
   portadas son miniaturas muestreadas con caché, pero la
   fluidez real de la cuadrícula y que el orden por actividad
-  reciente te convenza lo confirmal autor en su Motorola. La
+  reciente te convenza lo confirma Kevin en su Motorola. La
   vista de álbumes y la de Favoritos van con captura de error
   y aviso en español en vez de cierre. Los favoritos se
   guardan por ruta en las preferencias locales: si mueves o
@@ -1936,7 +2034,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   cifrados y con ruta peligrosa. El ICO se parsea en Kotlin
   (PNG o BMP/DIB 1/4/8/16/24/32 bpp con máscara AND) y se
   muestra el tamaño mayor; no se edita. La confirmación es
-  del autor con los archivos de prueba en su Motorola.
+  de Kevin con los archivos de prueba en su Motorola.
 
 - **Editor de imágenes, sin probar aún en el teléfono
   (v0.2.9).** Trabaja sobre una copia en memoria con
@@ -1948,7 +2046,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   editan desde el primer cuadro y la copia sale JPG. No hay
   selector de carpeta al guardar en esta versión: la copia
   queda junto a la original, como se documentó. La
-  confirmación es del autor en su Motorola: recorte con
+  confirmación es de Kevin en su Motorola: recorte con
   proporciones, pluma, difuminar/pixelar sobre un texto y
   comprobar que en la copia guardada no se lee, deshacer/
   rehacer y salir sin guardar.
@@ -1958,7 +2056,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   Intent y reventaba el límite Binder con 30,457 fotos;
   ahora se entrega en memoria y el Intent solo lleva el
   índice (igual en el reproductor de video). Pendiente la
-  confirmación del autor abriendo webp/jpg/png desde
+  confirmación de Kevin abriendo webp/jpg/png desde
   Imágenes. Decodifica Android con muestreo Decodifica Android con muestreo a ~2048 px por
   lado (máx. ~6 megapíxeles en memoria, vecinas precargadas,
   máximo 3 decodificadas): el zoom máximo es 5× sobre esa
@@ -1966,14 +2064,14 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   dependen de que el teléfono los decodifique; si no, aviso en
   español con «Abrir con otra app». El SVG se abre con otra
   app. Girar es solo visual: no modifica el archivo. La
-  confirmación es del autor en su Motorola: deslizar dentro de
+  confirmación es de Kevin en su Motorola: deslizar dentro de
   una pestaña, zoom/pellizco, GIF animado, Info/EXIF, fondo de
   pantalla y borrar a la papelera pasando a la siguiente.
 - **Pestañas por carpeta, sin probar aún en el teléfono
   (v0.2.7).** Salen de la lista de la categoría (MediaStore al
   instante + reconciliación Rust), así que una carpeta con
   contenido solo sin indexar puede aparecer un instante después,
-  cuando el escaneo termina. La confirmación es del autor en
+  cuando el escaneo termina. La confirmación es de Kevin en
   Videos/Imágenes/Audio comparando con Files: pestañas, conteos,
   filtro, búsqueda local y cola dentro de la pestaña.
 - **Arreglo del lector de texto, sin probar aún en el
@@ -1981,26 +2079,26 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   `NumberFormat`, que no los acepta como número) está
   reproducida y corregida aquí, y el lector ahora captura
   cualquier fallo al abrir/mostrar y avisa en español en vez
-  de cerrar. La confirmación es del autor abriendo un `.txt`,
+  de cerrar. La confirmación es de Kevin abriendo un `.txt`,
   un `.md` y un código en su Motorola.
 - **Sin rutas en listas, sin probar aún en el teléfono
   (v0.2.6).** El cambio es solo de subtítulo: ninguna lista
   muestra la ruta del archivo; la ruta completa sigue en
   Detalles y en el menú de restaurar de la Papelera. La
-  confirmación visual es del autor en su Motorola.
+  confirmación visual es de Kevin en su Motorola.
 - **Tiempo relativo confirmado en el teléfono (v0.2.5).**
-  el autor lo vio en la categoría APK («hace 1 min», «hace
+  Kevin lo vio en la categoría APK («hace 1 min», «hace
   8 min», «hace 1 hora»…) en su captura del 2026-12-15.
   El formato («recién», «hace X min/horas/días», «ayer», fecha
   corta desde una semana) está probado con casos calculados; la
-  confirmación visual es del autor comparando con Files en su
+  confirmación visual es de Kevin comparando con Files en su
   Motorola. Dentro de un ZIP/RAR no hay fecha por entrada, así
   que ahí solo se ve el tamaño.
 - **Lector de texto/PDF sin probar aún en el teléfono
   (v0.2.4).** El motor Rust de texto (codificación UTF-8/UTF-16/
   Latin-1, límite de 2 MB con recorte en salto de línea, conteos
   y búsqueda con línea/columna) trae tests propios; la
-  confirmación es del autor abriendo un código, un Markdown y un
+  confirmación es de Kevin abriendo un código, un Markdown y un
   PDF reales en su Motorola. Es **solo lectura** a propósito: no
   edita archivos. El resaltado de sintaxis es ligero (un paso de
   regex, sin librería) y se apaga en textos de más de 250 000
@@ -2012,7 +2110,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   (v0.2.3).** Reutiliza el núcleo ExoPlayer/Media3 1.8.0 ya
   integrado (sin módulos nuevos: la MediaSession y la
   notificación son de la plataforma Android), así que el
-  crecimiento es mínimo. La confirmación es del autor con un FLAC
+  crecimiento es mínimo. La confirmación es de Kevin con un FLAC
   real: portada/metadatos, segundo plano con pantalla apagada,
   controles en notificación y mini-reproductor. Códecs sin
   decodificación en el teléfono (p. ej. WMA) dan aviso en español
@@ -2024,7 +2122,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
 
 - **Categorías al instante sin probar aún en el teléfono
   (v0.2.2).** La lista sale de MediaStore con la misma selección
-  que el conteo rápido; la confirmación en frío es del autor en su
+  que el conteo rápido; la confirmación en frío es de Kevin en su
   Motorola. Como el conteo rápido, la lista inicial puede diferir
   un poco del escaneo (archivos sin indexar, `.nomedia`, tipos
   clasificados distinto por Android como `.md`/`.json` o `.svg`):
@@ -2042,7 +2140,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   MIME `application/vnd.android.package-archive`, URI segura del
   proveedor propio y permiso de lectura temporal) y la guía de
   «instalar apps desconocidas» con reintento al volver de Ajustes;
-  la confirmación es del autor en su Motorola. Ojo: para publicar en
+  la confirmación es de Kevin en su Motorola. Ojo: para publicar en
   Google Play, el permiso `REQUEST_INSTALL_PACKAGES` también exige
   declaración y justificación en Play Console, igual que el de
   acceso a todos los archivos.
@@ -2051,7 +2149,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   descargando los AAR oficiales de Google/Maven Central con
   verificación SHA-1 (`fetch-media3.sh` los baja; con Gradle no
   hace falta) y recortando con R8 sin ofuscar. La confirmación de
-  que un MKV real reproduce con sus pistas es del autor en su
+  que un MKV real reproduce con sus pistas es de Kevin en su
   Motorola. Códecs que el teléfono no decodifica por hardware
   (p. ej. algunos DTS/TrueHD o video exótico) darán aviso en
   español con opción de abrir con otra app: no hay decodificadores
@@ -2062,7 +2160,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   soporta Compose sin inflar el proceso. El aspecto sigue la maqueta
   (azul marino del logo, tarjetas, categorías), pero no es Compose.
   Migrar a Compose queda para cuando se compile con Gradle en tu PC.
-- La v0.1.4 quedó confirmada en el Motorola del autor (2026-12-15):
+- La v0.1.4 quedó confirmada en el Motorola de Kevin (2026-12-15):
   abre, el encabezado ya no se encima, la contraseña RAR incorrecta se
   rechaza con aviso y con la correcta abre el contenido, y el logo salió
   del ZIP de prueba con contraseña. De esa prueba salieron los dos
@@ -2071,7 +2169,7 @@ Si algo falla, manda captura tal cual y dime en qué paso.
   cuadro de búsqueda en todas las ventanas y logo sin esquinas blancas
   con borde blanco) y la v0.1.7 (borde blanco solo en el logo interno,
   icono de la app sin borde), aún sin confirmar en el teléfono. Pendiente de su
-  prueba: compartir archivos (confirmado por el autor el 2026-12-15:
+  prueba: compartir archivos (confirmado por Kevin el 2026-12-15:
   compartió una foto de Imágenes a WhatsApp sin problema; la
   v0.1.10 quedó aprobada en su Motorola, con búsqueda local/global
   y conteos corregidos). ZIP/RAR y contraseña además están
@@ -2147,7 +2245,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
 ## Historial
 
 - **v0.3.27:** ecualizador corregido tras prueba real de
-  el autor en su Motorola («el balance lo muevo todo hacia
+  Kevin en su Motorola («el balance lo muevo todo hacia
   un lado o el otro y se sigue escuchando al centro»,
   «preamp y apenas se nota»). Causa raíz: la salida
   float encendida hacía que `DefaultAudioSink` de
@@ -2172,7 +2270,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   derecha de la carátula, cola junto al título y cinco
   controles centrados. Rust 66/66, Kotlin 206/206.
 - **v0.3.26:** ecualizador con motor propio en Rust,
-  pull-to-refresh y búsqueda en línea, pedidos por el autor.
+  pull-to-refresh y búsqueda en línea, pedidos por Kevin.
   Botón de ecualizador bajo los controles del reproductor
   y pantalla estilo promo con Poweramp como referencia de
   funciones: preamp, 10 bandas (31 Hz–16 kHz, ±12 dB),
@@ -2212,13 +2310,13 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   por formato (v0.3.24) y ArchiveScreens (v0.3.25).
   Rust 55/55, Kotlin 182/182.
 - **v0.3.24:** Office partido por formato, variante B
-  del experimento Harness² aprobado por el autor. Dos
+  del experimento Harness² aprobado por Kevin. Dos
   variantes en copias separadas con la misma medición:
   A (extracción tal cual, 70 líneas cambiadas) dejaba a
   Excel y PowerPoint importando `hex_color` desde Word;
   B (base común rediseñada, 91 líneas) empató en
   pruebas Rust 55/55, compilación y tamaño del motor
-  sin dependencias entre formatos. el autor eligió B.
+  sin dependencias entre formatos. Kevin eligió B.
   `office.rs` de 3,408 líneas queda en `office.rs`
   (927) + `office_common.rs` (431) + `office_docx.rs`
   (732) + `office_xlsx.rs` (862) + `office_pptx.rs`
@@ -2262,7 +2360,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   comprimidos, y partir office.rs por formato.
   Rust 55/55, Kotlin 182/182.
 - **v0.3.20:** arquitectura por zonas, primera entrega
-  (puntos 1 y 2 de la auditoría; el autor dijo «de una vez» y
+  (puntos 1 y 2 de la auditoría; Kevin dijo «de una vez» y
   se hace una zona por versión). Zona Duplicados + Mapa de
   espacio extraída de MainActivity a `AnalysisScreens.kt`
   (948 líneas, funciones de extensión; MainActivity
@@ -2277,7 +2375,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   comprimidos, y partir office.rs por formato.
   Rust 55/55, Kotlin 182/182.
 - **v0.3.19:** letra sin marcas de metadatos, tras las
-  capturas del autor (Hammerhead, Telephone Line, Golden):
+  capturas de Kevin (Hammerhead, Telephone Line, Golden):
   etiquetas LRC de metadatos (`[ti:]`, `[ar:]`, `[al:]`,
   `[by:]`, `[length:]`, `[re:]`, `[ve:]`…) fuera de la letra
   en todas las fuentes (`.lrc`, incrustada plana/sincronizada
@@ -2289,7 +2387,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   letra (`[Coro]`, `[x2]`) se conservan. Rust 55/55,
   Kotlin 182/182.
 - **v0.3.18:** paquete seguro de la auditoría elegido por
-  el autor: diagnóstico general de cierres compartible
+  Kevin: diagnóstico general de cierres compartible
   (puntos 4+16), respaldo exportable de favoritos y ajustes
   (5), mostrar/ocultar archivos ocultos (6), motor sin la
   feature `cli` de UniFFI, −342,720 bytes de `.so` (9),
@@ -2299,11 +2397,11 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   en frío verificado perezoso con bandera MusicSession
   (15). APK 4,583,467 bytes, Rust 55/55, Kotlin 171/171.
 - **v0.0.1-fase0 / v0.0.2-fase0:** prueba de motor. Mediciones reales en
-  el Motorola del autor: DCIM/Camera 990 elementos, mediana 161.12 ms tras
+  el Motorola de Kevin: DCIM/Camera 990 elementos, mediana 161.12 ms tras
   optimizar el listado en paralelo (antes 470.81 ms); música FLAC 247
   elementos, mediana 16.45 ms.
 - **v0.1.0:** primer MVP real con todo lo de la maqueta y compartir.
-  Probada en el Motorola del autor: inicio y conteos reales bien, pero el
+  Probada en el Motorola de Kevin: inicio y conteos reales bien, pero el
   encabezado se encimaba con la barra de estado.
 - **v0.1.1:** corrección del encabezado encimado (insets) en todas las
   pantallas. Sin cambios de funciones.
@@ -2315,20 +2413,20 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   estática en el motor y aviso en pantalla si algo nativo falla.
 - **v0.1.4:** contraseña para ZIP (ZipCrypto y AES) y RAR (incluidos
   nombres cifrados), con diálogo, reintento y sin guardar la contraseña.
-  Confirmada en el Motorola del autor.
-- **v0.1.5:** ajustes visuales pedidos por el autor: botones de extraer
+  Confirmada en el Motorola de Kevin.
+- **v0.1.5:** ajustes visuales pedidos por Kevin: botones de extraer
   parejos (misma altura/ancho) y cuadro de búsqueda visible en Inicio
   arriba de la tarjeta de almacenamiento. Sin cambios de funciones.
-- **v0.1.6:** ajustes visuales pedidos por el autor: iconos del encabezado
+- **v0.1.6:** ajustes visuales pedidos por Kevin: iconos del encabezado
   más grandes (área táctil 48dp), cuadro de búsqueda bajo el encabezado
   en carpetas, categorías, Recientes, Archivos grandes, Papelera y
   resultados (sin lupa suelta), y logo recortado sin esquinas blancas
   con borde blanco fino, también en el icono de la app. Sin cambios de
   funciones.
-- **v0.1.7:** aclaración del autor: el borde blanco del logo es solo
+- **v0.1.7:** aclaración de Kevin: el borde blanco del logo es solo
   para el logo dentro de la app; el icono launcher queda sin borde
   (conserva el recorte sin esquinas blancas). Sin cambios de funciones.
-- **v0.1.8:** nuevo eslogan elegido por el autor: «Navega, ligero como
+- **v0.1.8:** nuevo eslogan elegido por Kevin: «Navega, ligero como
   una pluma». Sin cambios de funciones.
 - **v0.1.9:** conteos de categorías al instante vía MediaStore
   (Imágenes/Videos/Audio de sus colecciones; Documentos/APK por MIME
@@ -2336,7 +2434,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   refresco en segundo plano al volver al Inicio y con ContentObserver
   (con freno anti-batería). El escaneo Rust sigue de respaldo y sus
   conteos mandan al terminar. Sin permisos nuevos.
-- **v0.1.10:** correcciones de las capturas del autor buscando
+- **v0.1.10:** correcciones de las capturas de Kevin buscando
   «molotov» en Audio: subtítulo de categoría/Recientes/Grandes/
   Papelera con el conteo real de la lista (antes heredaba el de la
   pantalla anterior) y búsqueda local dentro de la ventana actual
@@ -2366,13 +2464,13 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   Recientes o menú ⋮ → Instalar) abre el instalador del sistema
   (intent `ACTION_VIEW`, MIME de paquete Android, URI segura con
   permiso temporal). Permiso nuevo `REQUEST_INSTALL_PACKAGES`,
-  solo para el APK que el autor toque; si falta permitir «instalar
+  solo para el APK que Kevin toque; si falta permitir «instalar
   apps desconocidas» para Pluma Files, guía en español a Ajustes y
   reintenta al volver. APK dañado/no válido se detecta antes con
   `getPackageArchiveInfo` y avisa en español; sin instalador en el
   teléfono, aviso claro en vez de pantalla muda.
 - **v0.2.2:** categorías al instante sin esperar el escaneo
-  (captura del autor: Videos en frío decía «0 elementos /
+  (captura de Kevin: Videos en frío decía «0 elementos /
   Escaneando tu almacenamiento por primera vez…»). Las listas de
   Imágenes/Videos/Audio salen de sus colecciones MediaStore y
   Documentos/APK/Descargas de MediaStore.Files por MIME/carpeta,
@@ -2395,7 +2493,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   re-escaneo Rust con freno (10 s, 30 s en Inicio, programado al
   expirar) reconcilia lo no indexado en su sitio conservando
   scroll y selección; conteos de Inicio al día y persistidos.
-  También al volver a la app desde otra. Caso del autor: compilar
+  También al volver a la app desde otra. Caso de Kevin: compilar
   el APK de Asiste y verlo aparecer solo en la categoría APK sin
   cerrar Pluma.
 - **v0.2.3:** reproductor de música interno reutilizando
@@ -2430,7 +2528,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   internet ni permisos nuevos.
 - **v0.2.5:** tiempo de modificación relativo en español en el
   subtítulo de cada archivo, como Files de Google, pedido por
-  el autor comparando capturas. Formato: «recién» (<1 min), «hace
+  Kevin comparando capturas. Formato: «recién» (<1 min), «hace
   X min», «hace 1 hora», «hace X horas», «ayer», «hace X días»
   (2–6) y fecha corta «12 dic 2026» desde una semana, con
   singular/plural correctos. En categorías, búsqueda, Recientes
@@ -2452,7 +2550,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   fallos del lector de texto y del PDF avisan en español con
   «Abrir con otra app» en vez de cerrar la app. Y sin rutas
   en los subtítulos de ninguna lista, a
-  petición del autor con captura («4.0 MB · hace 1 min ·
+  petición de Kevin con captura («4.0 MB · hace 1 min ·
   /Download»). Subtítulo «tamaño · tiempo relativo» en
   categorías, carpetas, búsqueda, Recientes, Archivos grandes
   y cuadrícula; «Carpeta · tiempo» en carpetas y selector de
@@ -2460,7 +2558,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   sigue en ⋮ → Detalles y en el menú de restaurar. Sin
   permisos nuevos.
 - **v0.2.7:** pestañas por carpeta en Imágenes, Videos y
-  Audio, como Files de Google, pedidas por el autor con capturas.
+  Audio, como Files de Google, pedidas por Kevin con capturas.
   Fila desplazable bajo el buscador: «Todo» + una pestaña por
   carpeta con ese contenido, con conteo, ordenadas por
   cantidad/recencia y la activa marcada con el color de la
@@ -2472,7 +2570,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   de carpeta, sin rutas; nombres repetidos con sufijo corto.
   Sin permisos nuevos.
 - **v0.2.8:** visor de imágenes completo interno, pedido por
-  el autor. Pantalla completa con contador, deslizar entre las
+  Kevin. Pantalla completa con contador, deslizar entre las
   fotos de la lista actual (categoría/pestaña/carpeta/búsqueda)
   con vecinas precargadas, zoom con pellizco y doble toque,
   GIF/WebP animado vía `ImageDecoder`, orientación EXIF al
@@ -2490,7 +2588,7 @@ y correr `./build-rust.sh` (en Windows, los mismos comandos desde
   de ~1 MiB, `TransactionTooLargeException`; ahora la lista
   se entrega en memoria con `ListHandoff` y el Intent solo
   lleva el índice, igual en el reproductor de video) +
-  editor de imágenes interno, pedido por el autor:
+  editor de imágenes interno, pedido por Kevin:
   recorte con marco arrastrable y proporciones Libre/1:1/
   4:3/16:9, pluma a mano alzada con colores y grosor,
   difuminar y pixelar con pincel sobre los píxeles reales de

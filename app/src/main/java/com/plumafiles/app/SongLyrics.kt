@@ -12,7 +12,7 @@ package com.plumafiles.app
  *
  * v0.3.13: letra mejorada (enhanced LRC) con marcas por
  * palabra/sílaba `<mm:ss.mmm>` dentro de la línea y prefijos
- * de voz `v1:`/`v2:`, como la que traen los FLAC de el usuario.
+ * de voz `v1:`/`v2:`, como la que traen los FLAC de Kevin.
  * Las marcas no se muestran: el texto queda limpio, la
  * línea toma el primer tiempo y cada palabra/sílaba guarda
  * su tiempo y su tramo para resaltarla al ritmo.
@@ -26,7 +26,7 @@ package com.plumafiles.app
  * romanizada, se muestra su texto limpio con su tiempo.
  *
  * v0.3.28: auditoría general de marcas («limpia todas las
- * marcas», el usuario). Ninguna marca técnica se muestra:
+ * marcas», Kevin). Ninguna marca técnica se muestra:
  * tiempos pegados, prefijos de voz/fondo (`[bg: Ooh]`,
  * `background:`, `coro:`), cualquier prefijo técnico entre
  * corchetes con dos puntos y etiquetas HTML/XML. Queda el
@@ -34,7 +34,7 @@ package com.plumafiles.app
  * (`[Coro]`, `[Intro]`); si hay duda, fuera la marca.
  *
  * v0.3.31: líneas codificadas en Base64 (traducción
- * alternada con la línea cantada, captura de el usuario en
+ * alternada con la línea cantada, captura de Kevin en
  * «EoO») nunca se muestran como cadena codificada: si hay
  * letra limpia, la codificada se descarta; si toda la
  * letra viene codificada, se muestra ya decodificada.

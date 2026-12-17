@@ -36,7 +36,7 @@ import kotlin.math.roundToInt
 
 /**
  * Ecualizador de música con motor propio en Rust (v0.3.26),
- * pedido por el usuario tomando Poweramp como referencia de
+ * pedido por Kevin tomando Poweramp como referencia de
  * funciones: preamp, 10 bandas, graves/agudos, límite y
  * preajustes. El arte y el sonido son de Pluma: DSP propio
  * en `eq.rs` sobre el PCM que ExoPlayer ya decodificó, sin
@@ -152,11 +152,11 @@ class PlumaEqProcessor : BaseAudioProcessor() {
             null
         } else {
             "${inputAudioFormat.sampleRate} Hz · " +
-                if (inputAudioFormat.channelCount == 2) "estéreo"
-                else "${inputAudioFormat.channelCount} canales"
+                if (inputAudioFormat.channelCount == 2) L.t("estéreo")
+                else L.t("{0} canales", inputAudioFormat.channelCount)
         }
         if (!EqNative.available) {
-            lastError = "Ecualizador no disponible"
+            lastError = L.t("Ecualizador no disponible")
         }
         if (!passthrough) {
             synchronized(lock) {
@@ -211,10 +211,10 @@ class PlumaEqProcessor : BaseAudioProcessor() {
                         processedBlocks++
                         lastError = null
                     } else {
-                        lastError = "formato PCM no procesado"
+                        lastError = L.t("formato PCM no procesado")
                     }
                 } else {
-                    lastError = "buffer de audio sin dirección"
+                    lastError = L.t("buffer de audio sin dirección")
                 }
             }.onFailure { lastError = it.javaClass.simpleName }
         }
@@ -303,7 +303,8 @@ class EqualizerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PlumaDiagnostics.noteZone("Ecualizador")
+        L.init(this)
+        PlumaDiagnostics.noteZone(L.t("Ecualizador"))
         pal = promoPalette(this)
         val prefs = getSharedPreferences("pluma", MODE_PRIVATE)
         settings = EqSettingsStore.load(prefs)
@@ -312,7 +313,7 @@ class EqualizerActivity : Activity() {
         try {
             buildUi()
         } catch (e: Throwable) {
-            recordPlumaDiagnostic(this, "pantalla del ecualizador", e)
+            recordPlumaDiagnostic(this, L.t("pantalla del ecualizador"), e)
             finish()
         }
     }
@@ -368,7 +369,7 @@ class EqualizerActivity : Activity() {
             insets
         }
         header.addView(FrameLayout(this).apply {
-            contentDescription = "Volver"
+            contentDescription = L.t("Volver")
             isClickable = true
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             addView(PromoIconView(this@EqualizerActivity, PromoIcon.BACK, pal.text).apply {
@@ -384,7 +385,7 @@ class EqualizerActivity : Activity() {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             ).apply { marginStart = dp(4) }
             addView(TextView(this@EqualizerActivity).apply {
-                text = "Ecualizador"
+                text = L.t("Ecualizador")
                 textSize = 20f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(pal.text)
@@ -398,15 +399,15 @@ class EqualizerActivity : Activity() {
                 text = when {
                     proc.lastError != null -> proc.lastError
                     proc.processedBlocks > 0 && proc.activeFormat != null ->
-                        "Activo · ${proc.activeFormat}"
-                    else -> "Ajusta el sonido a tu gusto"
+                        L.t("Activo · {0}", proc.activeFormat)
+                    else -> L.t("Ajusta el sonido a tu gusto")
                 }
                 textSize = 13f
                 setTextColor(pal.accent)
             })
         })
         header.addView(eqToggle(
-            label = "Ecualizador encendido",
+            label = L.t("Ecualizador encendido"),
             initial = settings.enabled,
             registerUpdater = { powerToggleUpdater = it }
         ) { on -> apply(settings.copy(enabled = on), manual = false) })
@@ -443,7 +444,7 @@ class EqualizerActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(118)
             ).apply { topMargin = dp(10) }
             background = promoPanel(this@EqualizerActivity, pal, 18)
-            contentDescription = "Curva de respuesta del ecualizador"
+            contentDescription = L.t("Curva de respuesta del ecualizador")
         }
         body.addView(curveView)
 
@@ -458,7 +459,7 @@ class EqualizerActivity : Activity() {
             ).apply { topMargin = dp(12) }
         }
         preampSlider = VerticalEqSlider(
-            this, pal, "Preamp", "Preamp"
+            this, pal, L.t("Preamp"), L.t("Preamp")
         ) { value ->
             if (!updatingUi) {
                 apply(settings.copy(preampDb = value), manual = true)
@@ -471,7 +472,7 @@ class EqualizerActivity : Activity() {
         for (i in 0 until 10) {
             val slider = VerticalEqSlider(
                 this, pal, EQ_BAND_LABELS[i],
-                "Banda ${EQ_BAND_LABELS[i]}"
+                L.t("Banda {0}", EQ_BAND_LABELS[i])
             ) { value ->
                 if (!updatingUi) {
                     val bands = settings.bandsDb.toMutableList()
@@ -488,27 +489,27 @@ class EqualizerActivity : Activity() {
         body.addView(bandsPanel)
 
         // Tono y estéreo.
-        body.addView(sectionLabel("Tono y estéreo"))
+        body.addView(sectionLabel(L.t("Tono y estéreo")))
         body.addView(horizontalSlider(
-            "Graves", settings.bassPct, 0f, 100f,
+            L.t("Graves"), settings.bassPct, 0f, 100f,
             format = { "${it.roundToInt()}%" }
         ) { v -> apply(settings.copy(bassPct = v), manual = true) })
         body.addView(horizontalSlider(
-            "Agudos", settings.treblePct, 0f, 100f,
+            L.t("Agudos"), settings.treblePct, 0f, 100f,
             format = { "${it.roundToInt()}%" }
         ) { v -> apply(settings.copy(treblePct = v), manual = true) })
         body.addView(horizontalSlider(
-            "Balance", settings.balance, -100f, 100f,
+            L.t("Balance"), settings.balance, -100f, 100f,
             format = {
                 when {
-                    it < -1f -> "Izquierda ${(-it).roundToInt()}"
-                    it > 1f -> "Derecha ${it.roundToInt()}"
-                    else -> "Centro"
+                    it < -1f -> L.t("Izquierda {0}", (-it).roundToInt())
+                    it > 1f -> L.t("Derecha {0}", it.roundToInt())
+                    else -> L.t("Centro")
                 }
             }
         ) { v -> apply(settings.copy(balance = v), manual = true) })
         body.addView(horizontalSlider(
-            "Ancho estéreo", settings.widthPct, 0f, 200f,
+            L.t("Ancho estéreo"), settings.widthPct, 0f, 200f,
             format = { "${it.roundToInt()}%" }
         ) { v -> apply(settings.copy(widthPct = v), manual = true) })
 
@@ -529,28 +530,28 @@ class EqualizerActivity : Activity() {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
             addView(TextView(this@EqualizerActivity).apply {
-                text = "Límite"
+                text = L.t("Límite")
                 textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(pal.text)
             })
             addView(TextView(this@EqualizerActivity).apply {
-                text = "Protege contra saturación al subir bandas"
+                text = L.t("Protege contra saturación al subir bandas")
                 textSize = 13f
                 setTextColor(pal.muted)
             })
         })
         limiterRow.addView(eqToggle(
-            label = "Límite anti-saturación",
+            label = L.t("Límite anti-saturación"),
             initial = settings.limiter
         ) { on -> apply(settings.copy(limiter = on), manual = true) })
         body.addView(limiterRow)
 
         // Crossfade entre canciones (v0.3.28).
-        body.addView(sectionLabel("Transición entre canciones"))
+        body.addView(sectionLabel(L.t("Transición entre canciones")))
         val crossfadePrefs = getSharedPreferences("pluma", MODE_PRIVATE)
         body.addView(horizontalSlider(
-            "Crossfade",
+            L.t("Crossfade"),
             CrossfadeStore.load(crossfadePrefs).toFloat(), 0f, 10f,
             format = { CrossfadeRules.label(it.roundToInt()) }
         ) { v ->
@@ -561,8 +562,8 @@ class EqualizerActivity : Activity() {
 
         // Restablecer.
         body.addView(TextView(this).apply {
-            text = "Restablecer a Plano"
-            contentDescription = "Restablecer a Plano"
+            text = L.t("Restablecer a Plano")
+            contentDescription = L.t("Restablecer a Plano")
             isClickable = true
             gravity = Gravity.CENTER
             textSize = 15f
@@ -581,9 +582,9 @@ class EqualizerActivity : Activity() {
         })
 
         body.addView(TextView(this).apply {
-            text = "Consejo: sube las bandas que te gustan y baja " +
-                "un poco el preamp si el límite trabaja mucho; " +
-                "así suena fuerte y limpio."
+            text = L.t("Consejo: sube las bandas que te gustan y baja ") +
+                L.t("un poco el preamp si el límite trabaja mucho; ") +
+                L.t("así suena fuerte y limpio.")
             textSize = 13f
             setTextColor(pal.muted)
             gravity = Gravity.CENTER
@@ -611,8 +612,8 @@ class EqualizerActivity : Activity() {
         for (preset in all) {
             val selected = settings.preset == preset.preset
             presetRow.addView(TextView(this).apply {
-                text = preset.preset
-                contentDescription = "Preajuste ${preset.preset}"
+                text = L.t(preset.preset)
+                contentDescription = L.t("Preajuste {0}", L.t(preset.preset))
                 isClickable = true
                 textSize = 14f
                 typeface = if (selected) Typeface.DEFAULT_BOLD
@@ -630,7 +631,7 @@ class EqualizerActivity : Activity() {
     }
 
     /** Aplica un preajuste y enciende el EQ (v0.3.39:
-     *  el usuario reportó que se activaba pero no se escuchaba
+     *  Kevin reportó que se activaba pero no se escuchaba
      *  el efecto; tocar un preajuste con el EQ apagado lo
      *  dejaba apagado y no sonaba nada distinto). */
     private fun applyPreset(preset: EqSettings) {
@@ -646,10 +647,10 @@ class EqualizerActivity : Activity() {
         }
         // Tono y estéreo también al instante, sin recrear
         // la pantalla (v0.3.27).
-        horizontalUpdaters["Graves"]?.invoke(merged.bassPct)
-        horizontalUpdaters["Agudos"]?.invoke(merged.treblePct)
-        horizontalUpdaters["Balance"]?.invoke(merged.balance)
-        horizontalUpdaters["Ancho estéreo"]?.invoke(merged.widthPct)
+        horizontalUpdaters[L.t("Graves")]?.invoke(merged.bassPct)
+        horizontalUpdaters[L.t("Agudos")]?.invoke(merged.treblePct)
+        horizontalUpdaters[L.t("Balance")]?.invoke(merged.balance)
+        horizontalUpdaters[L.t("Ancho estéreo")]?.invoke(merged.widthPct)
         updatingUi = false
         apply(merged, manual = false)
     }
@@ -688,7 +689,7 @@ class EqualizerActivity : Activity() {
         view.isClickable = true
         fun describe() {
             view.contentDescription =
-                label + if (on) ", encendido" else ", apagado"
+                label + if (on) L.t(", encendido") else L.t(", apagado")
         }
         describe()
         registerUpdater?.invoke { newOn ->
@@ -911,12 +912,12 @@ class VerticalEqSlider(
         info.className = "android.widget.SeekBar"
         info.addAction(
             AccessibilityNodeInfo.AccessibilityAction(
-                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, "Subir"
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, L.t("Subir")
             )
         )
         info.addAction(
             AccessibilityNodeInfo.AccessibilityAction(
-                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, "Bajar"
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, L.t("Bajar")
             )
         )
     }

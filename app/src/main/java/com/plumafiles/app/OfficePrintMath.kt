@@ -11,7 +11,7 @@ import kotlin.math.min
  */
 object OfficePrintMath {
 
-    /** Vista fija por tipo (v0.3.41, pedido de el usuario):
+    /** Vista fija por tipo (v0.3.41, pedido de Kevin):
      *  Word y Excel en impresión, PowerPoint en lectura.
      *  Sin botones de vista en ninguno. */
     fun officePrintMode(ext: String): Boolean = ext != "pptx"

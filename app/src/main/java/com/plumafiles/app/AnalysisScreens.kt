@@ -51,11 +51,12 @@ internal fun MainActivity.analysisCallback(
     override fun onProgress(done: ULong, total: ULong, stage: String): Boolean {
         val doneSafe = RustSafe.count(done)
         val totalSafe = RustSafe.count(total)
+        val stageText = L.t(stage)
         val text = when {
-            totalSafe > 0 && doneSafe >= totalSafe -> stage
-            totalSafe > 0 -> "$stage · $doneSafe de $totalSafe"
-            doneSafe > 0 -> "$stage · ${RustSafe.formatCount(doneSafe)} archivo(s)"
-            else -> stage
+            totalSafe > 0 && doneSafe >= totalSafe -> stageText
+            totalSafe > 0 -> L.t("{0} · {1} de {2}", stageText, doneSafe, totalSafe)
+            doneSafe > 0 -> L.t("{0} · {1} archivo(s)", stageText, RustSafe.formatCount(doneSafe))
+            else -> stageText
         }
         onUiProgress(text)
         return !cancel.get()
@@ -67,7 +68,7 @@ internal fun MainActivity.startDuplicateScan(force: Boolean = false) {
     if (duplicateReport != null && !force) return
     duplicateLoading = true
     duplicateError = null
-    duplicateProgress = "Buscando archivos…"
+    duplicateProgress = L.t("Buscando archivos…")
     duplicateCancel.set(false)
     if (force) duplicateSelection.clear()
     if (stack.last().kind == Kind.DUPLICATES) render()
@@ -88,7 +89,7 @@ internal fun MainActivity.startDuplicateScan(force: Boolean = false) {
             report = findDuplicates(rootPath, callback)
         } catch (e: Throwable) {
             error = (e as? uniffi.pluma_core.PlumaException.Io)?.detail
-                ?: "No se pudo buscar duplicados en este teléfono."
+                ?: L.t("No se pudo buscar duplicados en este teléfono.")
         }
         runOnUiThread {
             duplicateLoading = false
@@ -96,10 +97,10 @@ internal fun MainActivity.startDuplicateScan(force: Boolean = false) {
             when {
                 error != null -> duplicateError = error
                 result == null -> duplicateError =
-                    "No se pudo buscar duplicados."
+                    L.t("No se pudo buscar duplicados.")
                 result.cancelled -> {
                     duplicateError =
-                        "Búsqueda cancelada. No se borró nada."
+                        L.t("Búsqueda cancelada. No se borró nada.")
                 }
                 else -> {
                     duplicateReport = result
@@ -204,12 +205,12 @@ internal fun MainActivity.analysisLoadingView(
     setProgressView(progressView)
     col.addView(progressView)
     col.addView(Button(this).apply {
-        text = "Cancelar"
+        text = L.t("Cancelar")
         minHeight = dp(48)
-        contentDescription = "Cancelar análisis"
+        contentDescription = L.t("Cancelar análisis")
         setOnClickListener {
             cancel.set(true)
-            progressView.text = "Cancelando…"
+            progressView.text = L.t("Cancelando…")
             isEnabled = false
         }
     })
@@ -219,17 +220,17 @@ internal fun MainActivity.analysisLoadingView(
 internal fun MainActivity.duplicatesBody(screen: Screen): View {
     if (duplicateLoading && duplicateReport == null) {
         return analysisLoadingView(
-            "Buscando duplicados exactos",
+            L.t("Buscando duplicados exactos"),
             duplicateProgress, duplicateCancel
         ) { duplicateProgressView = it }
     }
     val report = duplicateReport
     if (report == null) {
         return analysisMessageView(
-            "Duplicados",
-            duplicateError ?: "Pluma compara tamaño y contenido " +
-                "exacto. No borra nada sin que lo marques y confirmes.",
-            "Buscar duplicados"
+            L.t("Duplicados"),
+            duplicateError ?: L.t("Pluma compara tamaño y contenido ") +
+                L.t("exacto. No borra nada sin que lo marques y confirmes."),
+            L.t("Buscar duplicados")
         ) { startDuplicateScan(force = true) }
     }
 
@@ -247,25 +248,25 @@ internal fun MainActivity.duplicatesBody(screen: Screen): View {
     }
     summary.addView(TextView(this).apply {
         text = if (duplicateGroups.isEmpty())
-            "No hay duplicados exactos"
-        else "${humanSize(totalRecoverable)} recuperables"
+            L.t("No hay duplicados exactos")
+        else L.t("{0} recuperables", humanSize(totalRecoverable))
         textSize = 19f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(pal.text)
     })
     summary.addView(TextView(this).apply {
-        text = "${duplicateGroups.size} grupo(s) · " +
-            "${RustSafe.formatCount(report.scannedFiles)} archivos revisados" +
+        text = L.t("{0} grupo(s) · ", duplicateGroups.size) +
+            L.t("{0} archivos revisados", RustSafe.formatCount(report.scannedFiles)) +
             if (RustSafe.count(report.skippedFiles) > 0)
-                " · ${RustSafe.formatCount(report.skippedFiles)} no revisados"
+                L.t(" · {0} no revisados", RustSafe.formatCount(report.skippedFiles))
             else ""
         textSize = 13.5f
         setTextColor(pal.muted)
         setPadding(0, dp(4), 0, dp(6))
     })
     summary.addView(TextView(this).apply {
-        text = "Marca solo las copias que quieras mover a la " +
-            "papelera. Tocar una copia la abre."
+        text = L.t("Marca solo las copias que quieras mover a la ") +
+            L.t("papelera. Tocar una copia la abre.")
         textSize = 13.5f
         setTextColor(pal.muted)
     })
@@ -279,17 +280,17 @@ internal fun MainActivity.duplicatesBody(screen: Screen): View {
         duplicateProgressView = progressView
         summary.addView(progressView)
         summary.addView(Button(this).apply {
-            text = "Cancelar búsqueda"
+            text = L.t("Cancelar búsqueda")
             minHeight = dp(48)
             setOnClickListener {
                 duplicateCancel.set(true)
-                progressView.text = "Cancelando…"
+                progressView.text = L.t("Cancelando…")
                 isEnabled = false
             }
         })
     } else if (duplicateError != null) {
         summary.addView(TextView(this).apply {
-            text = duplicateError
+            text = L.t(duplicateError ?: "")
             textSize = 13.5f
             setTextColor(Color.rgb(220, 38, 38))
             setPadding(0, dp(8), 0, 0)
@@ -299,8 +300,8 @@ internal fun MainActivity.duplicatesBody(screen: Screen): View {
 
     if (duplicateGroups.isEmpty()) {
         col.addView(TextView(this).apply {
-            text = "Tus archivos no tienen copias exactas fuera " +
-                "de la papelera y las carpetas protegidas."
+            text = L.t("Tus archivos no tienen copias exactas fuera ") +
+                L.t("de la papelera y las carpetas protegidas.")
             textSize = 15f
             setTextColor(pal.muted)
             gravity = Gravity.CENTER
@@ -330,10 +331,10 @@ internal fun MainActivity.duplicatesBody(screen: Screen): View {
                             textSize = 14.5f
                             typeface = Typeface.DEFAULT_BOLD
                         }
-                    view.text = "Grupo ${row.index + 1} · " +
-                        "${row.group.files.size} copias de " +
+                    view.text = L.t("Grupo {0} · ", row.index + 1) +
+                        L.t("{0} copias de ", row.group.files.size) +
                         "${humanSize(row.group.sizeBytes)} · " +
-                        "recuperar ${humanSize(row.group.recoverableBytes)}"
+                        L.t("recuperar {0}", humanSize(row.group.recoverableBytes))
                     view.setTextColor(pal.text)
                     view.setBackgroundColor(pal.chip)
                     view.contentDescription = view.text
@@ -382,10 +383,10 @@ internal fun MainActivity.duplicatesBody(screen: Screen): View {
     duplicateFooterText = footerText
     footer.addView(footerText)
     val trashButton = Button(this).apply {
-        text = "A la papelera"
+        text = L.t("A la papelera")
         minHeight = dp(48)
         contentDescription =
-            "Mover duplicados marcados a la papelera"
+            L.t("Mover duplicados marcados a la papelera")
         setOnClickListener { confirmTrashDuplicates() }
     }
     duplicateTrashButton = trashButton
@@ -451,8 +452,8 @@ internal fun MainActivity.fillDuplicateFileRow(
     check.setOnCheckedChangeListener(null)
     check.isChecked = selected
     check.contentDescription =
-        if (selected) "Desmarcar copia ${item.name}"
-        else "Marcar copia ${item.name} para la papelera"
+        if (selected) L.t("Desmarcar copia {0}", item.name)
+        else L.t("Marcar copia {0} para la papelera", item.name)
     check.setOnCheckedChangeListener { _, checked ->
         toggleDuplicateSelection(rowData.group, item, checked)
     }
@@ -469,7 +470,7 @@ internal fun MainActivity.fillDuplicateFileRow(
     val texts = row.getChildAt(2) as LinearLayout
     val isFav = synchronized(favoritesLock) { item.path in favorites }
     (texts.getChildAt(0) as TextView).apply {
-        text = if (isFav) "${item.name} · favorito" else item.name
+        text = if (isFav) L.t("{0} · favorito", item.name) else item.name
         textSize = 15.5f
         setTextColor(pal.text)
     }
@@ -481,13 +482,13 @@ internal fun MainActivity.fillDuplicateFileRow(
         setTextColor(pal.muted)
     }
     (texts.getChildAt(2) as TextView).apply {
-        text = "En ${duplicateFolderLabel(item.path, rootPath)}"
+        text = L.t("En {0}", duplicateFolderLabel(item.path, rootPath))
         textSize = 12.5f
         setTextColor(pal.muted)
     }
-    row.contentDescription = "${item.name}, copia en " +
+    row.contentDescription = L.t("{0}, copia en ", item.name) +
         duplicateFolderLabel(item.path, rootPath) +
-        if (selected) ", marcada para la papelera" else ""
+        if (selected) L.t(", marcada para la papelera") else ""
     row.setOnClickListener {
         items = duplicateGroups.flatMap { it.files }
         itemsScreen = screen
@@ -511,17 +512,17 @@ internal fun MainActivity.toggleDuplicateSelection(
     }
     if (duplicateWouldSelectAll(group, duplicateSelection, item.path)) {
         AlertDialog.Builder(this)
-            .setTitle("Marcarías todas las copias")
+            .setTitle(L.t("Marcarías todas las copias"))
             .setMessage(
-                "Si mueves todas a la papelera, ya no quedará " +
-                    "ninguna copia de «${item.name}» en tus carpetas. " +
-                    "Podrás restaurarla desde la papelera, pero lo " +
-                    "seguro es conservar al menos una."
+                L.t("Si mueves todas a la papelera, ya no quedará ") +
+                    L.t("ninguna copia de «{0}» en tus carpetas. ", item.name) +
+                    L.t("Podrás restaurarla desde la papelera, pero lo ") +
+                    L.t("seguro es conservar al menos una.")
             )
-            .setNegativeButton("Conservar una") { _, _ ->
+            .setNegativeButton(L.t("Conservar una")) { _, _ ->
                 duplicateAdapter?.notifyDataSetChanged()
             }
-            .setPositiveButton("Marcar igualmente") { _, _ ->
+            .setPositiveButton(L.t("Marcar igualmente")) { _, _ ->
                 duplicateSelection.add(item.path)
                 duplicateAdapter?.notifyDataSetChanged()
                 updateDuplicateFooter()
@@ -541,8 +542,8 @@ internal fun MainActivity.updateDuplicateFooter() {
     val count = duplicateSelection.size
     val bytes = duplicateSelectedBytes(duplicateGroups, duplicateSelection)
     duplicateFooterText?.text = if (count == 0)
-        "Ninguna copia marcada"
-    else "$count marcada(s) · ${humanSize(bytes)}"
+        L.t("Ninguna copia marcada")
+    else L.t("{0} marcada(s) · {1}", count, humanSize(bytes))
     duplicateTrashButton?.isEnabled = count > 0
 }
 
@@ -555,19 +556,19 @@ internal fun MainActivity.confirmTrashDuplicates() {
         duplicateGroups, duplicateSelection
     ).size
     val warning = if (fullySelected > 0)
-        "\n\nAtención: en $fullySelected grupo(s) marcaste todas las " +
-            "copias: no quedará ninguna en tus carpetas."
+        L.t("\n\nAtención: en {0} grupo(s) marcaste todas las ", fullySelected) +
+            L.t("copias: no quedará ninguna en tus carpetas.")
     else ""
     AlertDialog.Builder(this)
-        .setTitle("¿Mover a la papelera?")
+        .setTitle(L.t("¿Mover a la papelera?"))
         .setMessage(
-            "Se moverán ${selected.size} copia(s) " +
-                "(${humanSize(bytes)}) a la papelera de Pluma. " +
-                "No es borrado permanente: podrás restaurarlas." +
+            L.t("Se moverán {0} copia(s) ", selected.size) +
+                L.t("({0}) a la papelera de Pluma. ", humanSize(bytes)) +
+                L.t("No es borrado permanente: podrás restaurarlas.") +
                 warning
         )
-        .setNegativeButton("Cancelar", null)
-        .setPositiveButton("Mover a la papelera") { _, _ ->
+        .setNegativeButton(L.t("Cancelar"), null)
+        .setPositiveButton(L.t("Mover a la papelera")) { _, _ ->
             trashDuplicates(selected)
         }
         .show()
@@ -576,7 +577,7 @@ internal fun MainActivity.confirmTrashDuplicates() {
 internal fun MainActivity.trashDuplicates(selected: List<Item>) {
     val groupsBefore = duplicateGroups
     val reportBefore = duplicateReport
-    val dialog = progressDialog("Moviendo duplicados a la papelera…")
+    val dialog = progressDialog(L.t("Moviendo duplicados a la papelera…"))
     bg.execute {
         val result = trashItems(selected.map { it.path }, trashPath)
         runOnUiThread {
@@ -597,7 +598,7 @@ internal fun MainActivity.trashDuplicates(selected: List<Item>) {
             render()
             if (result.records.isNotEmpty()) {
                 showUndo(
-                    "${result.records.size} duplicado(s) en la papelera"
+                    L.t("{0} duplicado(s) en la papelera", result.records.size)
                 ) {
                     undoTrash(result.records) {
                         duplicateGroups = groupsBefore
@@ -608,7 +609,7 @@ internal fun MainActivity.trashDuplicates(selected: List<Item>) {
             }
             if (RustSafe.int(result.failed) > 0) {
                 showErrors(
-                    "Algunos duplicados no se pudieron mover",
+                    L.t("Algunos duplicados no se pudieron mover"),
                     result.errors
                 )
             }
@@ -624,7 +625,7 @@ internal fun MainActivity.startSpaceMap(path: String, force: Boolean = false) {
     ) return
     spaceLoadingPath = path
     spaceError = null
-    spaceProgress = "Calculando espacio…"
+    spaceProgress = L.t("Calculando espacio…")
     spaceCancel.set(false)
     if (stack.last().kind == Kind.SPACE_MAP &&
         (stack.last().path ?: rootPath) == path
@@ -646,7 +647,7 @@ internal fun MainActivity.startSpaceMap(path: String, force: Boolean = false) {
             map = spaceMap(path, rootPath, callback)
         } catch (e: Throwable) {
             error = (e as? uniffi.pluma_core.PlumaException.Io)?.detail
-                ?: "No se pudo calcular el espacio de esta carpeta."
+                ?: L.t("No se pudo calcular el espacio de esta carpeta.")
         }
         runOnUiThread {
             if (spaceLoadingPath == path) spaceLoadingPath = null
@@ -654,9 +655,9 @@ internal fun MainActivity.startSpaceMap(path: String, force: Boolean = false) {
             when {
                 error != null -> spaceError = error
                 result == null -> spaceError =
-                    "No se pudo calcular el espacio."
+                    L.t("No se pudo calcular el espacio.")
                 result.cancelled -> spaceError =
-                    "Cálculo cancelado. No se cambió nada."
+                    L.t("Cálculo cancelado. No se cambió nada.")
                 else -> spaceCache[path] =
                     SpaceCacheEntry(result, System.currentTimeMillis())
             }
@@ -673,15 +674,15 @@ internal fun MainActivity.spaceMapBody(screen: Screen): View {
     val cached = spaceCache[path]
     if (cached == null && spaceLoadingPath == path) {
         return analysisLoadingView(
-            "Calculando espacio", spaceProgress, spaceCancel
+            L.t("Calculando espacio"), spaceProgress, spaceCancel
         ) { spaceProgressView = it }
     }
     if (cached == null) {
         return analysisMessageView(
-            "Mapa de espacio",
-            spaceError ?: "Calcula cuánto pesa cada carpeta " +
-                "para ver dónde se va tu almacenamiento.",
-            "Calcular espacio"
+            L.t("Mapa de espacio"),
+            spaceError ?: L.t("Calcula cuánto pesa cada carpeta ") +
+                L.t("para ver dónde se va tu almacenamiento."),
+            L.t("Calcular espacio")
         ) { startSpaceMap(path, force = true) }
     }
 
@@ -715,11 +716,11 @@ internal fun MainActivity.spaceMapBody(screen: Screen): View {
         setTextColor(pal.text)
     })
     summary.addView(TextView(this).apply {
-        text = "${RustSafe.formatCount(map.fileCount)} archivo(s)" +
-            " · actualizado ${relativeTime(cached.atMs) ?: "ahora"}" +
+        text = L.t("{0} archivo(s)", RustSafe.formatCount(map.fileCount)) +
+            L.t(" · actualizado {0}", relativeTime(cached.atMs) ?: L.t("ahora")) +
             if (RustSafe.count(map.skippedEntries) > 0)
                 " · ${RustSafe.formatCount(map.skippedEntries)} " +
-                    "elemento(s) no medidos"
+                    L.t("elemento(s) no medidos")
             else ""
         textSize = 13.5f
         setTextColor(pal.muted)
@@ -727,8 +728,8 @@ internal fun MainActivity.spaceMapBody(screen: Screen): View {
     })
     if (path != rootPath) {
         summary.addView(TextView(this).apply {
-            text = path.removePrefix(rootPath).trim('/').ifEmpty { "Interno" }
-                .ifEmpty { "Almacenamiento interno" }
+            text = path.removePrefix(rootPath).trim('/').ifEmpty { L.t("Interno") }
+                .ifEmpty { L.t("Almacenamiento interno") }
             textSize = 13.5f
             setTextColor(pal.muted)
         })
@@ -743,17 +744,17 @@ internal fun MainActivity.spaceMapBody(screen: Screen): View {
         spaceProgressView = progressView
         summary.addView(progressView)
         summary.addView(Button(this).apply {
-            text = "Cancelar cálculo"
+            text = L.t("Cancelar cálculo")
             minHeight = dp(48)
             setOnClickListener {
                 spaceCancel.set(true)
-                progressView.text = "Cancelando…"
+                progressView.text = L.t("Cancelando…")
                 isEnabled = false
             }
         })
     } else if (spaceError != null) {
         summary.addView(TextView(this).apply {
-            text = spaceError
+            text = L.t(spaceError ?: "")
             textSize = 13.5f
             setTextColor(Color.rgb(220, 38, 38))
             setPadding(0, dp(8), 0, 0)
@@ -763,7 +764,7 @@ internal fun MainActivity.spaceMapBody(screen: Screen): View {
 
     if (map.entries.isEmpty()) {
         col.addView(TextView(this).apply {
-            text = "Esta carpeta está vacía"
+            text = L.t("Esta carpeta está vacía")
             textSize = 15f
             setTextColor(pal.muted)
             gravity = Gravity.CENTER
@@ -874,7 +875,7 @@ internal fun MainActivity.fillSpaceRow(
     ) loadThumb(item, thumb)
     val texts = top.getChildAt(1) as LinearLayout
     (texts.getChildAt(0) as TextView).apply {
-        text = if (isTrash) "Papelera de Pluma" else entry.name
+        text = if (isTrash) L.t("Papelera de Pluma") else entry.name
         textSize = 15.5f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(pal.text)
@@ -882,10 +883,10 @@ internal fun MainActivity.fillSpaceRow(
     (texts.getChildAt(1) as TextView).apply {
         text = when {
             !entry.accessible ->
-                "Protegida por Android · tamaño no disponible"
+                L.t("Protegida por Android · tamaño no disponible")
             entry.isDir ->
                 "${humanSize(size)} · ${spacePercentText(size, total)}" +
-                    " · ${RustSafe.formatCount(entry.fileCount)} archivo(s)"
+                    L.t(" · {0} archivo(s)", RustSafe.formatCount(entry.fileCount))
             else -> listOfNotNull(
                 humanSize(size), spacePercentText(size, total),
                 relativeTime(entry.modifiedMs)
@@ -907,8 +908,8 @@ internal fun MainActivity.fillSpaceRow(
         )
     )
     row.contentDescription = when {
-        !entry.accessible -> "${entry.name}, protegida por Android"
-        entry.isDir -> "Carpeta ${entry.name}, ${humanSize(size)}, " +
+        !entry.accessible -> L.t("{0}, protegida por Android", entry.name)
+        entry.isDir -> L.t("Carpeta {0}, {1}, ", entry.name, humanSize(size)) +
             spacePercentText(size, total)
         else -> "${entry.name}, ${humanSize(size)}, " +
             spacePercentText(size, total)
@@ -916,7 +917,7 @@ internal fun MainActivity.fillSpaceRow(
     row.setOnClickListener {
         when {
             !entry.accessible -> toast(
-                "Android protege esta carpeta; Pluma no puede medirla"
+                L.t("Android protege esta carpeta; Pluma no puede medirla")
             )
             isTrash -> {
                 stack.add(Screen(Kind.TRASH, "Papelera")); render()

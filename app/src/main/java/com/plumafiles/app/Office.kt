@@ -109,15 +109,16 @@ class OfficeReaderActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PlumaDiagnostics.noteZone("Lector Office")
+        L.init(this)
+        PlumaDiagnostics.noteZone(L.t("Lector Office"))
         try {
             onCreateInner()
         } catch (e: Throwable) {
-            val safeName = if (::name.isInitialized) name else "Documento Office"
+            val safeName = if (::name.isInitialized) name else L.t("Documento Office")
             val safePath = if (::path.isInitialized) path else ""
             errorDialog(
                 safeName,
-                "No se pudo abrir el lector Office. Prueba con otra app.",
+                L.t("No se pudo abrir el lector Office. Prueba con otra app."),
                 Item(safePath, safeName, false, 0, 0)
             )
         }
@@ -129,7 +130,7 @@ class OfficeReaderActivity : Activity() {
         name = intent.getStringExtra("name") ?: File(path).name
         val prefs = getSharedPreferences("pluma", MODE_PRIVATE)
         fontSp = prefs.getFloat("reader_font", 16f).coerceIn(12f, 24f)
-        // Vista fija por tipo (v0.3.41, pedido del autor):
+        // Vista fija por tipo (v0.3.41, pedido de Kevin):
         // Word y Excel en impresión, PowerPoint en lectura,
         // sin botones de vista en ninguno.
         printMode = OfficePrintMath.officePrintMode(ext)
@@ -139,7 +140,7 @@ class OfficeReaderActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = promoBackground(this@OfficeReaderActivity, pal)
         }
-        subtitle = TextView(this).apply { text = "Cargando…" }
+        subtitle = TextView(this).apply { text = L.t("Cargando…") }
         root.addView(header())
         root.addView(buildSearchBar())
         content = FrameLayout(this).apply {
@@ -181,7 +182,7 @@ class OfficeReaderActivity : Activity() {
             v.setPadding(v.paddingLeft, dp(10) + top, v.paddingRight, v.paddingBottom)
             insets
         }
-        header.addView(iconHeaderButton(PromoIcon.BACK, "Volver") { finish() })
+        header.addView(iconHeaderButton(PromoIcon.BACK, L.t("Volver")) { finish() })
         header.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -202,14 +203,14 @@ class OfficeReaderActivity : Activity() {
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
         })
-        header.addView(iconHeaderButton(PromoIcon.SEARCH, "Buscar en el documento") {
+        header.addView(iconHeaderButton(PromoIcon.SEARCH, L.t("Buscar en el documento")) {
             toggleSearch()
         })
         // A−/A+ solo en Lectura: en Impresión manda el zoom.
-        fontButtons.add(textHeaderButton("A−", "Letra más pequeña") { changeFont(-1f) })
-        fontButtons.add(textHeaderButton("A+", "Letra más grande") { changeFont(1f) })
+        fontButtons.add(textHeaderButton("A−", L.t("Letra más pequeña")) { changeFont(-1f) })
+        fontButtons.add(textHeaderButton("A+", L.t("Letra más grande")) { changeFont(1f) })
         fontButtons.forEach { header.addView(it) }
-        header.addView(iconHeaderButton(PromoIcon.MORE, "Más opciones") { showMenu() })
+        header.addView(iconHeaderButton(PromoIcon.MORE, L.t("Más opciones")) { showMenu() })
         updateFontButtons()
         return header
     }
@@ -252,11 +253,11 @@ class OfficeReaderActivity : Activity() {
     private fun errorDialog(title: String, message: String, fileItem: Item) {
         AlertDialog.Builder(this)
             .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton("Abrir con otra app") { _, _ ->
+            .setMessage(L.t(message))
+            .setPositiveButton(L.t("Abrir con otra app")) { _, _ ->
                 openFile(this, fileItem); finish()
             }
-            .setNegativeButton("Cerrar") { _, _ -> finish() }
+            .setNegativeButton(L.t("Cerrar")) { _, _ -> finish() }
             .setOnCancelListener { finish() }
             .show()
     }
@@ -271,18 +272,18 @@ class OfficeReaderActivity : Activity() {
                         subtitle.text = when (loaded.kind) {
                             "xlsx" -> "${officeKindLabel(ext)} · " +
                                 "${loaded.sheets.size} " +
-                                if (loaded.sheets.size == 1) "hoja" else "hojas"
+                                if (loaded.sheets.size == 1) L.t("hoja") else L.t("hojas")
                             "pptx" -> "${officeKindLabel(ext)} · " +
                                 "${loaded.slides.size} " +
-                                if (loaded.slides.size == 1) "diapositiva"
-                                else "diapositivas"
+                                if (loaded.slides.size == 1) L.t("diapositiva")
+                                else L.t("diapositivas")
                             else -> officeKindLabel(ext)
                         }
                         render()
                     } catch (e: Throwable) {
                         errorDialog(
                             name,
-                            "No se pudo mostrar el documento. Prueba con otra app.",
+                            L.t("No se pudo mostrar el documento. Prueba con otra app."),
                             item
                         )
                     }
@@ -292,8 +293,8 @@ class OfficeReaderActivity : Activity() {
                     val detail = (e as? uniffi.pluma_core.PlumaException.Io)?.detail
                     errorDialog(
                         name,
-                        detail ?: "No se pudo leer el documento. Puede estar " +
-                            "dañado o en una carpeta protegida.",
+                        detail ?: L.t("No se pudo leer el documento. Puede estar ") +
+                            L.t("dañado o en una carpeta protegida."),
                         item
                     )
                 }
@@ -338,7 +339,7 @@ class OfficeReaderActivity : Activity() {
         if (column.childCount == 0 ||
             (d.blocks.isEmpty() && d.sheets.isEmpty() && d.slides.isEmpty())
         ) {
-            column.addView(bodyText("Este documento no trae contenido legible."))
+            column.addView(bodyText(L.t("Este documento no trae contenido legible.")))
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -574,7 +575,7 @@ class OfficeReaderActivity : Activity() {
     private fun imageView(image: OfficeImage): View {
         val bitmap = decodeImage(image)
         if (bitmap == null) {
-            return bodyText("Imagen: ${image.name}", fontSp - 2f).apply {
+            return bodyText(L.t("Imagen: {0}", image.name), fontSp - 2f).apply {
                 setTextColor(pal.muted)
                 setPadding(0, dp(6), 0, dp(6))
             }
@@ -583,7 +584,7 @@ class OfficeReaderActivity : Activity() {
         val scale = min(1f, screenW.toFloat() / max(1, bitmap.width))
         return ImageView(this).apply {
             setImageBitmap(bitmap)
-            contentDescription = "Imagen del documento: ${image.name}"
+            contentDescription = L.t("Imagen del documento: {0}", image.name)
             adjustViewBounds = true
             layoutParams = LinearLayout.LayoutParams(
                 (bitmap.width * scale).toInt().coerceAtLeast(dp(80)),
@@ -605,8 +606,8 @@ class OfficeReaderActivity : Activity() {
         d.sheets.forEachIndexed { index, sheet ->
             tabs.addView(TextView(this).apply {
                 text = sheet.name
-                contentDescription = "Hoja ${sheet.name}" +
-                    if (index == sheetIndex) ", seleccionada" else ""
+                contentDescription = L.t("Hoja {0}", sheet.name) +
+                    if (index == sheetIndex) L.t(", seleccionada") else ""
                 isClickable = true
                 textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
@@ -687,8 +688,8 @@ class OfficeReaderActivity : Activity() {
         })
         if (sheet.rows.size > displayRows || sheet.truncated) {
             host.addView(banner(
-                "Hoja muy grande: se muestran las primeras " +
-                    "$displayRows filas. Ábrela con otra app para verla completa."
+                L.t("Hoja muy grande: se muestran las primeras ") +
+                    L.t("{0} filas. Ábrela con otra app para verla completa.", displayRows)
             ))
         }
         return host
@@ -713,9 +714,9 @@ class OfficeReaderActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(10))
         }
-        nav.addView(navButton("Anterior", PromoIcon.BACK) { goSlide(slideIndex - 1) })
+        nav.addView(navButton(L.t("Anterior"), PromoIcon.BACK) { goSlide(slideIndex - 1) })
         nav.addView(TextView(this).apply {
-            text = "Diapositiva ${slideIndex + 1} de ${d.slides.size}"
+            text = L.t("Diapositiva {0} de {1}", slideIndex + 1, d.slides.size)
             textSize = 14f
             setTextColor(pal.muted)
             gravity = Gravity.CENTER
@@ -723,7 +724,7 @@ class OfficeReaderActivity : Activity() {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
         })
-        nav.addView(navButton("Siguiente", PromoIcon.NEXT) { goSlide(slideIndex + 1) })
+        nav.addView(navButton(L.t("Siguiente"), PromoIcon.NEXT) { goSlide(slideIndex + 1) })
         return nav
     }
 
@@ -733,7 +734,7 @@ class OfficeReaderActivity : Activity() {
         for (slide in d.slides) {
             val card = card()
             card.addView(TextView(this).apply {
-                text = "Diapositiva ${RustSafe.int(slide.number)}"
+                text = L.t("Diapositiva {0}", RustSafe.int(slide.number))
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(pal.accent)
@@ -849,12 +850,12 @@ class OfficeReaderActivity : Activity() {
             else -> printDocument(column, d)
         }
         if (column.childCount == 0) {
-            column.addView(bodyText("Este documento no trae contenido legible."))
+            column.addView(bodyText(L.t("Este documento no trae contenido legible.")))
         }
         val zoom = ZoomPanView(this).apply {
             contentDescription =
-                "Vista de impresión. Pellizca para acercar, " +
-                    "arrastra para moverte y toca dos veces para ampliar"
+                L.t("Vista de impresión. Pellizca para acercar, ") +
+                    L.t("arrastra para moverte y toca dos veces para ampliar")
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
@@ -1232,7 +1233,7 @@ class OfficeReaderActivity : Activity() {
         val bitmap = image?.let { decodeImage(it) }
         if (image == null || bitmap == null) {
             return TextView(this).apply {
-                text = "Imagen: ${image?.name ?: ""}"
+                text = L.t("Imagen: {0}", image?.name ?: "")
                 setTextColor(Color.rgb(120, 124, 134))
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f * scale)
                 layoutParams = LinearLayout.LayoutParams(
@@ -1253,7 +1254,7 @@ class OfficeReaderActivity : Activity() {
         }
         return ImageView(this).apply {
             setImageBitmap(bitmap)
-            contentDescription = "Imagen del documento: ${image.name}"
+            contentDescription = L.t("Imagen del documento: {0}", image.name)
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(
                 width, max(dp(30), height)
@@ -1396,8 +1397,8 @@ class OfficeReaderActivity : Activity() {
         }
         if (rowTo - rowFrom + 1 > displayRows || sheet.truncated) {
             column.addView(banner(
-                "Hoja muy grande: se imprimen las primeras " +
-                    "$displayRows filas. Ábrela con otra app para verla completa."
+                L.t("Hoja muy grande: se imprimen las primeras ") +
+                    L.t("{0} filas. Ábrela con otra app para verla completa.", displayRows)
             ))
         }
     }
@@ -1457,7 +1458,7 @@ class OfficeReaderActivity : Activity() {
                     page.addView(ImageView(this).apply {
                         setImageBitmap(bitmap)
                         contentDescription =
-                            "Imagen de la diapositiva: ${shape.image?.name ?: ""}"
+                            L.t("Imagen de la diapositiva: {0}", shape.image?.name ?: "")
                         scaleType = ImageView.ScaleType.CENTER_CROP
                         layoutParams = FrameLayout.LayoutParams(w, h).apply {
                             leftMargin = x; topMargin = y
@@ -1504,7 +1505,7 @@ class OfficeReaderActivity : Activity() {
 
     private fun buildSearchBar(): LinearLayout {
         searchInput = EditText(this).apply {
-            hint = "Buscar en el documento…"
+            hint = L.t("Buscar en el documento…")
             textSize = 15f
             setTextColor(pal.text)
             setHintTextColor(pal.muted)
@@ -1534,9 +1535,9 @@ class OfficeReaderActivity : Activity() {
             visibility = View.GONE
             addView(searchInput)
             addView(searchCount)
-            addView(searchButton(PromoIcon.UP, "Coincidencia anterior") { stepMatch(-1) })
-            addView(searchButton(PromoIcon.DOWN, "Coincidencia siguiente") { stepMatch(1) })
-            addView(searchButton(PromoIcon.CLOSE, "Cerrar búsqueda") { toggleSearch() })
+            addView(searchButton(PromoIcon.UP, L.t("Coincidencia anterior")) { stepMatch(-1) })
+            addView(searchButton(PromoIcon.DOWN, L.t("Coincidencia siguiente")) { stepMatch(1) })
+            addView(searchButton(PromoIcon.CLOSE, L.t("Cerrar búsqueda")) { toggleSearch() })
         }
         return searchBar
     }
@@ -1649,8 +1650,8 @@ class OfficeReaderActivity : Activity() {
 
     private fun showMenu() {
         val options = listOf(
-            "Compartir" to { shareFiles(this, listOf(item)) },
-            "Abrir con otra app" to { openFile(this, item) }
+            L.t("Compartir") to { shareFiles(this, listOf(item)) },
+            L.t("Abrir con otra app") to { openFile(this, item) }
         )
         showPlumaMenu(
             title = name,

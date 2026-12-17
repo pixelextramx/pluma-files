@@ -101,6 +101,29 @@ fun main() {
     eq("índice fuera de rango se acota",
         makeScrollAnchor(paths, 9999, 0, false).path, "/f/199.jpg")
     check("ventana acotada a 121 rutas", anchor.window.size <= 121)
+    eq("restaurar en lista vacía no selecciona",
+        safeRestoreIndex(0, 0), null)
+    eq("restaurar con ancla fuera de rango se acota",
+        safeRestoreIndex(9999, 200), 199)
+    eq("restaurar con índice negativo se acota",
+        safeRestoreIndex(-5, 200), 0)
+    eq("restaurar normal pasa igual", safeRestoreIndex(42, 200), 42)
+    // Flujo de Kevin (v1.0.7): dentro del filtro de una
+    // etiqueta con un solo archivo, quitarle el tag deja la
+    // lista vacía y restaurar el ancla cerraba la app.
+    val tagMap = mapOf("/f/uno.jpg" to "rojo")
+    val tagPaths = TagRules.pathsFor(tagMap, "rojo")
+    val tagAnchor = makeScrollAnchor(tagPaths, 0, 0, grid = false)
+    val sinTag = TagRules.pathsFor(emptyMap(), "rojo")
+    eq("quitar el tag vacía su filtro", sinTag.size, 0)
+    eq("restaurar tras quitar el tag no selecciona",
+        safeRestoreIndex(
+            resolveAnchorIndex(tagAnchor, sinTag), sinTag.size), null)
+    eq("id de adaptador en lista vacía no revienta",
+        sinTag.getOrNull(0), null)
+    eq("nombre diagnóstico con fecha y hora",
+        diagnosticFileName("2026-12-17 10:11:12"),
+        "pluma-diagnostico-20261217101112.txt")
 
     println("Entrega de listas en memoria")
     val bigPaths = (0 until 30457).map { "/storage/emulated/0/DCIM/$it.jpg" }
@@ -306,7 +329,7 @@ fun main() {
     eq("SYLT segundo texto", sylt.lines[1].text, "Adiós")
 
     println("Lírica mejorada por palabra (v0.3.13)")
-    // Ejemplos reales de las capturas del autor: marcas por
+    // Ejemplos reales de las capturas de Kevin: marcas por
     // palabra/sílaba y prefijo de voz en sus FLAC.
     val enhanced = parseEmbeddedLyrics(
         "v1: <01:41.452>It <01:41.816>might " +
@@ -380,7 +403,7 @@ fun main() {
             plainVoice.lines[0].text == "Hola" &&
             plainVoice.lines[1].text == "Adiós")
     println("Aviso falso de letra (v0.3.14)")
-    // Regresión de la captura del autor: Instant Crush sí
+    // Regresión de la captura de Kevin: Instant Crush sí
     // trae letra (primera línea a los 26 s) y a 0:01 aún
     // no hay línea actual, pero no debe avisar sin letra.
     val instantCrush = parseEmbeddedLyrics(
@@ -419,7 +442,7 @@ fun main() {
             hasLyrics = true, metadataReady = false
         ) == LyricsAvailability.FOUND)
     println("Metadatos y romanización en letra (v0.3.19)")
-    // Capturas del autor: encabezado LRC visible como letra
+    // Capturas de Kevin: encabezado LRC visible como letra
     // plana incrustada (Hammerhead / Telephone Line).
     val hammerhead = parseEmbeddedLyrics(
         "[ti:Hammerhead]\n" +
@@ -441,7 +464,7 @@ fun main() {
     check("todas las etiquetas de metadatos fuera",
         telephone.lines.size == 2 &&
             telephone.lines[1].text == "Have you been alright")
-    // Captura del autor: romanización alternada con la línea
+    // Captura de Kevin: romanización alternada con la línea
     // limpia sincronizada (Golden). No duplica ni sale cruda.
     val golden = parseEmbeddedLyrics(
         "[x-romanized-words:26153:How to believe]\n" +
@@ -513,7 +536,7 @@ fun main() {
             legitPlain.lines[0].text == "[Intro]" &&
             legitPlain.lines[1].text == "[Coro] Cantamos [x2]")
     println("Limpieza general de marcas en letra (v0.3.28)")
-    // Captura del autor: coros de fondo visibles como [bg: ...].
+    // Captura de Kevin: coros de fondo visibles como [bg: ...].
     val bgChoir = parseEmbeddedLyrics(
         "[bg: Ooh]\n" +
             "[background: Ah ah] Cantamos\n" +
@@ -550,7 +573,7 @@ fun main() {
         bgTimed.synced && bgTimed.lines[0].timeMs == 5000L &&
             bgTimed.lines[0].text == "Ooh")
     println("Letra codificada en Base64 (v0.3.31)")
-    // Captura del autor («EoO»): línea cantada en español
+    // Captura de Kevin («EoO»): línea cantada en español
     // alternada con su traducción codificada en Base64.
     val encodedAlt = parseEmbeddedLyrics(
         "<02:20.000>Rompe la calle siempre que sale\n" +
@@ -720,7 +743,7 @@ fun main() {
         parsePlumaBackupJson("{\"app\": \"Otra\", \"kind\": \"respaldo\"}"),
         null)
     eq("texto cualquiera rechazado",
-        parsePlumaBackupJson("holal autor"), null)
+        parsePlumaBackupJson("hola Kevin"), null)
     eq("sin favoritos en el archivo, rechazado",
         parsePlumaBackupJson(
             "{\"app\": \"Pluma Files\", \"kind\": \"respaldo\"," +
@@ -760,7 +783,7 @@ fun main() {
         EQ_PRESETS.all { it.bandsDb.size == 10 &&
             it.bandsDb.all { b -> b in -12f..12f } &&
             it.preampDb in -12f..12f })
-    eq("preajustes pedidos por el autor",
+    eq("preajustes pedidos por Kevin",
         EQ_PRESETS.map { it.preset },
         listOf("Plano", "Rock", "Pop", "Jazz", "Clásica",
             "Electrónica", "Hip hop", "Graves+", "Agudos+",
@@ -811,7 +834,7 @@ fun main() {
         migrado?.bassPct == 50f && migrado.treblePct == 0f,
         "(obtuvo=$migrado)")
     eq("ecualizador texto ajeno rechazado",
-        EqSettings.parse("holal autor"), null)
+        EqSettings.parse("hola Kevin"), null)
     check("ecualizador fuera de rango se recorta",
         EqSettings(bandsDb = List(10) { 99f }, preampDb = 99f)
             .sanitized().bandsDb.all { it == 12f })
@@ -897,7 +920,7 @@ fun main() {
     check("causa desconocida conserva el código",
         PlaybackRecoveryRules.causeForCode(9999)
             .contains("9999"))
-    // Regresión v0.3.30 (diagnóstico real del autor):
+    // Regresión v0.3.30 (diagnóstico real de Kevin):
     // cola de 247 con 0 items cargados al abrir lanzaba
     // IllegalArgumentException en setShuffleOrder.
     check("orden 247 no cabe con 0 items cargados",
@@ -1011,7 +1034,7 @@ fun main() {
     // Humo de reproducción (v0.3.32, punto 16): la regla
     // verificable de cada entrega que toque Music.kt.
     // Apertura de cola + orden aleatorio válido + empalme
-    // en un solo bloque, con los tamaños reales del autor.
+    // en un solo bloque, con los tamaños reales de Kevin.
     println("Humo de reproducción (v0.3.32)")
     check("humo: cola 247 abre con orden válido tras cargar",
         PlaybackRecoveryRules.shuffleOrderFits(247, 247) &&
@@ -1235,8 +1258,8 @@ fun main() {
             AudioOutputRules.Device(
                 AudioOutputRules.Kind.SPEAKER, "Motorola"),
             AudioOutputRules.Device(
-                AudioOutputRules.Kind.BLUETOOTH, "Audífonos del autor")
-        )).label == "Bluetooth · Audífonos del autor")
+                AudioOutputRules.Kind.BLUETOOTH, "Audífonos de Kevin")
+        )).label == "Bluetooth · Audífonos de Kevin")
     check("salida: Bluetooth sin nombre, solo Bluetooth",
         AudioOutputRules.choose(listOf(
             AudioOutputRules.Device(
@@ -1312,6 +1335,549 @@ fun main() {
         VideoHoldRules.swipeDirection(-80f, 0f, -900f, 160f) == 0 &&
             VideoHoldRules.swipeDirection(220f, 0f, 200f, 160f) == 0 &&
             VideoHoldRules.swipeDirection(200f, 180f, 900f, 160f) == 0)
+
+    println("Renombrado en lote (v1.0.6)")
+    fun src(path: String, dir: Boolean = false) =
+        BatchRename.Source(path, path.substringAfterLast('/'), dir)
+    eq("lote: base + número conserva extensión",
+        BatchRename.plan(
+            listOf(src("/DCIM/a.jpg"), src("/DCIM/b.jpg")), "Foto", 1
+        ).map { it.newName },
+        listOf("Foto 1.jpg", "Foto 2.jpg"))
+    eq("lote: numeración desde N y {n} donde se pida",
+        BatchRename.plan(
+            listOf(src("/DCIM/a.jpg"), src("/DCIM/b.png")),
+            "Foto {n} de viaje", 7
+        ).map { it.newName },
+        listOf("Foto 7 de viaje.jpg", "Foto 8 de viaje.png"))
+    eq("lote: nunca sobrescribe, sufijo (1) y (2)",
+        BatchRename.plan(
+            listOf(src("/DCIM/a.jpg"), src("/DCIM/b.jpg")), "Foto", 1,
+            mapOf("/DCIM" to setOf("Foto 1.jpg", "Foto 1 (1).jpg"))
+        ).map { it.newName },
+        listOf("Foto 1 (2).jpg", "Foto 2.jpg"))
+    eq("lote: nombre de otro del lote cuenta como ocupado",
+        BatchRename.plan(
+            listOf(src("/DCIM/Foto 2.jpg"), src("/DCIM/b.jpg")),
+            "Foto", 1,
+            mapOf("/DCIM" to setOf("Foto 2.jpg", "b.jpg"))
+        ).map { it.newName },
+        listOf("Foto 1.jpg", "Foto 2 (1).jpg"))
+    check("lote: ya se llama así, sin cambio",
+        BatchRename.plan(
+            listOf(src("/DCIM/Foto 1.jpg")), "Foto", 1,
+            mapOf("/DCIM" to setOf("Foto 1.jpg"))
+        ).single().unchanged)
+    eq("lote: carpeta conserva su punto, oculto sin extensión",
+        BatchRename.plan(
+            listOf(
+                src("/DCIM/Mis.fotos", dir = true),
+                src("/DCIM/.gitignore"),
+                src("/DCIM/a.tar.gz")
+            ), "Copia", 3
+        ).map { it.newName },
+        listOf("Copia 3", "Copia 4", "Copia 5.gz"))
+    eq("lote: carpetas distintas no chocan entre sí",
+        BatchRename.plan(
+            listOf(src("/A/a.jpg"), src("/B/b.jpg")), "Foto", 1,
+            mapOf(
+                "/A" to setOf("Foto 1.jpg"),
+                "/B" to emptySet()
+            )
+        ).map { it.newName },
+        listOf("Foto 1 (1).jpg", "Foto 2.jpg"))
+    check("lote: base inválida no planea nada",
+        BatchRename.plan(listOf(src("/DCIM/a.jpg")), "  ", 1).isEmpty() &&
+            BatchRename.plan(
+                listOf(src("/DCIM/a.jpg")), "{n}", 1).isEmpty() &&
+            !BatchRename.isValidBase("///"))
+    eq("lote: caracteres inválidos fuera del texto base",
+        BatchRename.sanitizeBase("Fo/to: *2026?"), "Foto 2026")
+
+    println("Etiquetas de colores (v1.0.6)")
+    check("etiquetas: seis colores con nombre",
+        TAG_COLORS.size == 6 &&
+            TAG_COLORS.map { it.id }.distinct().size == 6 &&
+            TagRules.isValid("rojo") && !TagRules.isValid("rosa") &&
+            !TagRules.isValid(null))
+    eq("etiquetas: sanitize descarta color raro y ruta vacía",
+        TagRules.sanitize(
+            mapOf("/a.jpg" to "azul", "/b.jpg" to "rosa", "" to "rojo")
+        ),
+        mapOf("/a.jpg" to "azul"))
+    eq("etiquetas: conteos por color en orden",
+        TagRules.counts(
+            mapOf("/a" to "rojo", "/b" to "rojo", "/c" to "verde")
+        ).filterValues { it > 0 },
+        mapOf("rojo" to 2, "verde" to 1))
+    eq("etiquetas: rutas de un color ordenadas",
+        TagRules.pathsFor(
+            mapOf("/b" to "azul", "/a" to "azul", "/c" to "rojo"), "azul"
+        ),
+        listOf("/a", "/b"))
+    eq("etiquetas: renombrar carpeta remapea lo de dentro",
+        TagRules.remap(
+            mapOf(
+                "/DCIM" to "rojo",
+                "/DCIM/foto.jpg" to "azul",
+                "/Otra/x.jpg" to "verde"
+            ),
+            "/DCIM", "/Fotos"
+        ),
+        mapOf(
+            "/Fotos" to "rojo",
+            "/Fotos/foto.jpg" to "azul",
+            "/Otra/x.jpg" to "verde"
+        ))
+    eq("etiquetas: borrar para siempre limpia carpeta y contenido",
+        TagRules.removePaths(
+            mapOf(
+                "/DCIM" to "rojo",
+                "/DCIM/foto.jpg" to "azul",
+                "/Otra/x.jpg" to "verde"
+            ),
+            listOf("/DCIM")
+        ),
+        mapOf("/Otra/x.jpg" to "verde"))
+    val respaldoTags = PlumaBackup(
+        favorites = listOf("/storage/emulated/0/DCIM/foto.jpg"),
+        theme = 0, sort = 0, grid = false, showHidden = false,
+        readerFont = 16f, albumsImages = true, albumsVideos = true,
+        officePrintDocx = true, officePrintXlsx = true,
+        officePrintPptx = true,
+        tags = mapOf(
+            "/storage/emulated/0/DCIM/foto \"especial\".jpg" to "rojo",
+            "/storage/emulated/0/Música/canción.flac" to "morado"
+        )
+    )
+    eq("respaldo con etiquetas ida y vuelta",
+        parsePlumaBackupJson(
+            buildPlumaBackupJson(respaldoTags, "1.0.6")
+        ),
+        respaldoTags)
+    check("respaldo viejo sin etiquetas entra sin etiquetas",
+        parsePlumaBackupJson(
+            "{\"app\": \"Pluma Files\", \"kind\": \"respaldo\"," +
+                " \"theme\": 0, \"sort\": 0," +
+                " \"favorites\": []}"
+        )?.tags == emptyMap<String, String>())
+    check("respaldo con color desconocido lo descarta, no rechaza",
+        parsePlumaBackupJson(
+            buildPlumaBackupJson(respaldoTags, "1.0.6")
+                .replace("\"rojo\"", "\"rosa\"")
+        )?.tags?.values?.toList() == listOf("morado"))
+
+    println("Idioma — español por defecto e inglés (v1.0.6)")
+    eq("defecto español", L.lang, "es")
+    eq("es devuelve igual", L.t("Favoritos"), "Favoritos")
+    eq("es plantilla sustituye", L.t("{0} elementos", 5), "5 elementos")
+    eq("es eslogan", L.t("Navega, ligero como una pluma"),
+        "Navega, ligero como una pluma")
+    L.lang = "en"
+    eq("en traduce", L.t("Favoritos"), "Favorites")
+    eq("en categoría al mostrar", L.t("Imágenes"), "Images")
+    eq("en eslogan", L.t("Navega, ligero como una pluma"),
+        "Browse, light as a feather")
+    eq("en clave desconocida devuelve original",
+        L.t("Texto nuevo sin traducir"), "Texto nuevo sin traducir")
+    eq("en plantilla", L.t("{0} elementos", 5), "5 items")
+    eq("en plantilla dos marcadores",
+        L.t("Canción {0} de {1}", 3, 10), "Song 3 of 10")
+    eq("en plantilla reordena marcadores",
+        L.t("Etiqueta {0} puesta", L.t("rojo")), "red tag set")
+    eq("en marcador literal {n} intacto",
+        L.t("Con «{n}» eliges dónde va el número: «Foto {n}»."),
+        "With “{n}” you choose where the number goes: “Photo {n}”.")
+    eq("en tiempo relativo minutos",
+        relativeTime(now - 5 * 60_000, now), "5 min ago")
+    eq("en tiempo relativo hora",
+        relativeTime(now - 61 * 60_000, now), "1 hour ago")
+    eq("en tiempo relativo días",
+        relativeTime(now - 72 * 3_600_000, now), "3 days ago")
+    eq("en ayer literal", L.t("ayer"), "yesterday")
+    eq("en accesibilidad símbolo", a11yLabelFor("←"), "Back")
+    eq("en accesibilidad texto", a11yLabelFor("Comprimir"), "Compress")
+    eq("en preajuste al mostrar", L.t("Clásica"), "Classical")
+    eq("en etiqueta al mostrar", L.t("Rojo"), "Red")
+    check("identidad de categorías sigue en español",
+        CATEGORIES.map { it.title } ==
+            listOf("Imágenes", "Videos", "Audio", "Documentos",
+                "Descargas", "APK"))
+    check("identidad de etiquetas sigue en español",
+        TAG_COLORS.map { it.id } ==
+            listOf("rojo", "naranja", "amarillo", "verde", "azul",
+                "morado"))
+    eq("en error Rust copiar",
+        L.t("No se pudo copiar «foto.jpg»: permiso denegado"),
+        "Could not copy “foto.jpg”: permission denied")
+    eq("en error Rust ya existe",
+        L.t("Ya existe «Foto» en esa carpeta"),
+        "“Foto” already exists in that folder")
+    eq("en error Rust binario",
+        L.t("Este archivo parece binario, no texto"),
+        "This file looks binary, not text")
+    L.lang = "es"
+    eq("volver a español", L.t("Favoritos"), "Favoritos")
+    eq("es error Rust intacto",
+        L.t("Ya existe «Foto» en esa carpeta"),
+        "Ya existe «Foto» en esa carpeta")
+
+    println("v1.1.0 — reproductor como app aparte y navegación")
+    // Aleatorio inteligente: actual primero, sin repetir
+    // artista seguido cuando se puede.
+    val artists = listOf("A", "A", "B", "B", "C", "C", "D")
+    val smart = MusicLibrary.smartShuffleOrder(artists, 0, 42L)
+    eq("aleatorio inteligente empieza en la actual", smart.first(), 0)
+    check("aleatorio inteligente es permutación",
+        smart.sorted() == artists.indices.toList())
+    check("aleatorio inteligente no repite artista seguido",
+        smart.zipWithNext().none { (a, b) -> artists[a] == artists[b] })
+    eq("aleatorio inteligente vacío",
+        MusicLibrary.smartShuffleOrder(emptyList(), 0, 1L), emptyList())
+    val sameArtist = MusicLibrary.smartShuffleOrder(
+        listOf("A", "A", "A"), 1, 7L
+    )
+    check("aleatorio inteligente un solo artista no truena",
+        sameArtist.sorted() == listOf(0, 1, 2) &&
+            sameArtist.first() == 1)
+    eq("siguiente en orden inteligente",
+        SmartShuffleRules.nextInOrder(listOf(2, 0, 1), 2), 0)
+    eq("anterior en orden inteligente",
+        SmartShuffleRules.previousInOrder(listOf(2, 0, 1), 1), 0)
+    eq("fin del orden inteligente",
+        SmartShuffleRules.nextInOrder(listOf(2, 0, 1), 1), -1)
+    // La otra implementación (MusicLibrary) coincide en la
+    // promesa: actual primero y sin repetir artista.
+    val smartLib = MusicLibrary.smartShuffleOrder(artists, 0, 42L)
+    check("biblioteca: aleatorio empieza en la actual",
+        smartLib.first() == 0 &&
+            smartLib.sorted() == artists.indices.toList())
+    check("biblioteca: no repite artista seguido",
+        smartLib.zipWithNext().none { (a, b) ->
+            artists[a] == artists[b]
+        })
+    // Fundido pausa/reanudar: pasos monótonos 0..1.
+    check("fundido pausa baja a cero",
+        PauseFadeRules.fadeOutFactor(PauseFadeRules.STEPS) == 0f &&
+            PauseFadeRules.fadeOutFactor(1) < 1f)
+    check("fundido reanudar sube a completo",
+        PauseFadeRules.fadeInFactor(PauseFadeRules.STEPS) == 1f &&
+            PauseFadeRules.fadeInFactor(1) > 0f)
+    // Cola guardada y listas: ida y vuelta con rutas raras.
+    val weird = listOf("/a/b c.mp3", "/x\ny.flac", "«ñ».mp3")
+    eq("lista codificada ida y vuelta",
+        MusicLibrary.decodeStringList(
+            MusicLibrary.encodeStringList(weird)
+        ), weird)
+    val savedQueue = MusicLibrary.SavedQueue(
+        weird, listOf("a", "b", "c"), 1, 12345L
+    )
+    eq("cola guardada ida y vuelta",
+        MusicLibrary.decodeQueue(
+            MusicLibrary.encodeQueue(savedQueue)
+        ), savedQueue)
+    check("cola corrupta devuelve null",
+        MusicLibrary.decodeQueue("basura") == null)
+    // Barra rápida: fracción <-> índice y burbuja de fecha.
+    eq("barra rápida inicio", FastScrollMath.indexForFraction(100, 0f), 0)
+    eq("barra rápida final", FastScrollMath.indexForFraction(100, 1f), 99)
+    eq("barra rápida mitad", FastScrollMath.indexForFraction(100, 0.5f), 50)
+    check("barra rápida fracción de índice",
+        FastScrollMath.fractionForIndex(100, 99) == 1f &&
+            FastScrollMath.fractionForIndex(100, 0) == 0f)
+    val dec12 = java.util.Calendar.getInstance().apply {
+        set(2026, java.util.Calendar.DECEMBER, 12, 12, 0, 0)
+    }.timeInMillis
+    eq("burbuja fecha español",
+        FastScrollMath.bubbleDateLabel(dec12, false),
+        "12 de diciembre")
+    eq("burbuja fecha inglés",
+        FastScrollMath.bubbleDateLabel(dec12, true),
+        "December 12")
+    eq("burbuja sin fecha queda vacía",
+        FastScrollMath.bubbleDateLabel(0, false), "")
+    // Geometría de la burbuja (v1.1.1): con la vista a todo
+    // el ancho (p. ej. 1080 px, pulgar pegado a la derecha)
+    // la fecha cabe entera dentro de la pantalla; con una
+    // vista estrecha el texto se recorta, nunca se sale.
+    run {
+        val thumbLeft = 1080f - 12f - 30f
+        val maxText = FastScrollMath.bubbleMaxTextWidth(
+            thumbLeft, gap = 36f, minMargin = 24f, padH = 42f
+        )
+        check("burbuja fecha cabe a todo ancho", maxText > 400f,
+            "(maxText=$maxText)")
+        val left = FastScrollMath.bubbleLeft(
+            thumbLeft, gap = 36f, minMargin = 24f, bubbleWidth = 420f
+        )
+        check("burbuja dentro de pantalla",
+            left >= 24f && left + 420f <= thumbLeft - 36f,
+            "(left=$left)")
+        val narrowMax = FastScrollMath.bubbleMaxTextWidth(
+            thumbLeft = 100f, gap = 36f, minMargin = 24f, padH = 42f
+        )
+        eq("burbuja estrecha recorta a cero, no negativo",
+            narrowMax, 0f)
+        eq("burbuja nunca antes del margen",
+            FastScrollMath.bubbleLeft(100f, 36f, 24f, 420f), 24f)
+        eq("burbuja arriba no se sale",
+            FastScrollMath.bubbleTop(10f, 80f, 800f, 12f), 12f)
+        eq("burbuja abajo no se sale",
+            FastScrollMath.bubbleTop(790f, 80f, 800f, 12f), 708f)
+        eq("burbuja centrada en el pulgar",
+            FastScrollMath.bubbleTop(400f, 80f, 800f, 12f), 360f)
+    }
+
+    println("Cola de miniaturas (v1.1.1)")
+    run {
+        val q = ThumbRequestQueue(maxPending = 3)
+        q.offer("a"); q.offer("b"); q.offer("c")
+        eq("cola LIFO: lo último pedido va primero", q.poll(), "c")
+        eq("cola LIFO: sigue el anterior", q.poll(), "b")
+        q.offer("b")
+        check("cola dedup: misma clave no se duplica",
+            q.offer("b").isEmpty() && q.size == 2)
+        eq("cola dedup conserva el trabajo", q.poll(), "b")
+        // Tope: al pasar salen los pedidos más viejos.
+        val q2 = ThumbRequestQueue(maxPending = 3)
+        q2.offer("1"); q2.offer("2"); q2.offer("3")
+        eq("cola con tope descarta el más viejo",
+            q2.offer("4"), listOf("1"))
+        check("descartado ya no está en cola",
+            !q2.contains("1") && q2.contains("4") && q2.size == 3)
+        eq("tras descartar manda lo más nuevo", q2.poll(), "4")
+        q2.remove("2")
+        check("remove saca de la cola",
+            !q2.contains("2") && q2.size == 1)
+        eq("cola vacía devuelve null",
+            ThumbRequestQueue(2).poll(), null)
+    }
+    check("fallo de miniatura reciente no se reintenta",
+        ThumbPolicy.failureStillFresh(1_000L, 2_000L))
+    check("fallo viejo se puede reintentar",
+        !ThumbPolicy.failureStillFresh(
+            1_000L, 1_000L + ThumbPolicy.FAILURE_TTL_MS))
+    check("sin fallo previo no bloquea",
+        !ThumbPolicy.failureStillFresh(null, 5_000L))
+    eq("muestreo foto normal", ThumbPolicy.sampleSize(4000, 3000, 192), 8)
+    eq("muestreo imagen pequeña no muestrea",
+        ThumbPolicy.sampleSize(300, 200, 192), 1)
+    eq("muestreo captura alta", ThumbPolicy.sampleSize(1080, 2400, 192), 4)
+    check("muestreo panorámica acota píxeles",
+        ThumbPolicy.sampleSize(20000, 500, 192) >= 8,
+        "(sample=${ThumbPolicy.sampleSize(20000, 500, 192)})")
+    eq("muestreo sin dimensiones", ThumbPolicy.sampleSize(0, 0, 192), 1)
+
+    // Menú «+» del reproductor (v1.1.1): textos nuevos
+    // con traducción al inglés, sin caer al español.
+    println("Reproductor v1.1.1 — menú de añadir")
+    L.lang = "en"
+    eq("añadir a favoritos en inglés",
+        L.t("Añadir a favoritos"), "Add to favorites")
+    eq("añadir a lista en inglés",
+        L.t("Añadir a lista de reproducción"),
+        "Add to a playlist")
+    eq("quitar de favoritas en inglés",
+        L.t("Quitar de favoritas"), "Remove from favorites")
+    eq("nombre sugerido en inglés",
+        L.t("Mi lista"), "My playlist")
+    eq("crear y añadir en inglés",
+        L.t("Se añadirá «{0}» a la lista nueva.", "Song"),
+        "“Song” will be added to the new playlist.")
+    eq("ahora en la cola en inglés", L.t("Ahora"), "Now")
+    eq("crear lista en inglés",
+        L.t("Crear lista"), "Create playlist")
+    eq("lista vacía en inglés",
+        L.t("Esta lista está vacía. Añade canciones con " +
+            "el botón + del reproductor."),
+        "This playlist is empty. Add songs with the " +
+            "+ button in the player.")
+    L.lang = "es"
+    eq("añadir a favoritos en español",
+        L.t("Añadir a favoritos"), "Añadir a favoritos")
+
+    // Nombre sugerido de lista nueva (hoja promo v1.1.2):
+    // libre tal cual, ocupado numera sin repetir.
+    println("v1.1.2 — nombre sugerido de lista")
+    eq("nombre sugerido libre",
+        suggestedPlaylistName(emptyList(), "Mi lista"),
+        "Mi lista")
+    eq("nombre sugerido ocupado numera",
+        suggestedPlaylistName(listOf("mi lista"), "Mi lista"),
+        "Mi lista 2")
+    eq("nombre sugerido salta ocupados",
+        suggestedPlaylistName(
+            listOf("Mi lista", "Mi lista 2"), "Mi lista"),
+        "Mi lista 3")
+
+
+    println("v1.1.1 — biblioteca música: pestañas, metadatos, historial")
+    // Pestañas en orden fijo y apertura en Listas.
+    eq("pestañas música en orden fijo",
+        MusicLibrary.MUSIC_TABS,
+        listOf("Listas", "Favoritas", "Más escuchadas",
+            "Historial", "Artistas", "Álbumes",
+            "Estadísticas"))
+    eq("música abre en Listas",
+        MusicLibrary.DEFAULT_MUSIC_TAB, "Listas")
+    // Metadatos: desconocidos y códigos tipo hash -> "".
+    eq("unknown queda desconocido",
+        MusicLibrary.cleanMetadataValue("unknown"), "")
+    eq("<unknown> queda desconocido",
+        MusicLibrary.cleanMetadataValue(" <unknown> "), "")
+    eq("vacío queda desconocido",
+        MusicLibrary.cleanMetadataValue("  "), "")
+    eq("hash hex queda desconocido",
+        MusicLibrary.cleanMetadataValue(
+            "3f9a1c8e7b2d4a6f9e0c1b3d5a7f9e2c"
+        ), "")
+    eq("uuid queda desconocido",
+        MusicLibrary.cleanMetadataValue(
+            "3f9a1c8e-7b2d-4a6f-9e0c-1b3d5a7f9e2c"
+        ), "")
+    eq("nombre real se conserva",
+        MusicLibrary.cleanMetadataValue("  A Night  at the Opera "),
+        "A Night at the Opera")
+    eq("año como álbum se conserva",
+        MusicLibrary.cleanMetadataValue("1989"), "1989")
+    // Carpeta Artista/Álbum rescata metadatos ausentes o hash.
+    eq("carpeta artista/álbum rescata metadatos",
+        MusicLibrary.normalizeSongMetadata(
+            "/storage/emulated/0/Music/Queen/" +
+                "A Night at the Opera/01.flac",
+            "<unknown>",
+            "3f9a1c8e7b2d4a6f9e0c1b3d5a7f9e2c"
+        ),
+        MusicLibrary.NormalizedMetadata(
+            "Queen", "A Night at the Opera"
+        ))
+    eq("carpeta genérica no inventa artista ni álbum",
+        MusicLibrary.normalizeSongMetadata(
+            "/storage/emulated/0/Download/cancion.mp3",
+            "unknown", ""
+        ),
+        MusicLibrary.NormalizedMetadata("", ""))
+    eq("álbum conocido y carpeta artista",
+        MusicLibrary.normalizeSongMetadata(
+            "/Music/Queen/01.flac", "", "News of the World"
+        ),
+        MusicLibrary.NormalizedMetadata(
+            "Queen", "News of the World"
+        ))
+    eq("carpeta del artista no se vuelve álbum",
+        MusicLibrary.normalizeSongMetadata(
+            "/Music/Queen/01.flac", "Queen", "<unknown>"
+        ),
+        MusicLibrary.NormalizedMetadata("Queen", ""))
+    // Agrupación: desconocido separado, no mega-grupo.
+    val metaSongs = listOf(
+        Triple("a", "Queen", "Opera"),
+        Triple("b", "", "Opera"),
+        Triple("c", "<unknown>", "Jazz"),
+        Triple("d", "", ""),
+        Triple("e", "ABBA", "Opera")
+    )
+    val byArtist = MusicLibrary.groupSongsByArtist(
+        metaSongs, { it.second }, { it.third },
+        "Artista desconocido"
+    )
+    eq("artistas: conocidos primero, desconocido al final",
+        byArtist.map { it.title },
+        listOf("ABBA", "Queen", "Artista desconocido",
+            "Artista desconocido", "Artista desconocido"))
+    eq("artista desconocido se separa por álbum",
+        byArtist.filter { it.unknown }.map { it.subtitle },
+        listOf("", "Jazz", "Opera"))
+    val byAlbum = MusicLibrary.groupSongsByAlbum(
+        listOf(
+            Triple("a", "Queen", "Opera"),
+            Triple("e", "ABBA", "Opera"),
+            Triple("f", "Queen", ""),
+            Triple("g", "ABBA", "unknown"),
+            Triple("h", "", "")
+        ),
+        { it.second }, { it.third }, "Álbum desconocido"
+    )
+    eq("álbum homónimo no mezcla artistas",
+        byAlbum.filter { it.title == "Opera" }
+            .map { it.subtitle },
+        listOf("ABBA", "Queen"))
+    eq("álbum desconocido se separa por artista",
+        byAlbum.filter { it.unknown }.map { it.subtitle },
+        listOf("", "ABBA", "Queen"))
+    // Historial sin repeticiones consecutivas; repetir
+    // tras otra canción sí se conserva.
+    eq("historial dedupe consecutivas",
+        MusicLibrary.dedupeConsecutiveHistory(
+            listOf("a", "a", "a", "b", "b", "a", "c", "c")
+        ),
+        listOf("a", "b", "a", "c"))
+    eq("historial vacío dedupe",
+        MusicLibrary.dedupeConsecutiveHistory(emptyList()),
+        emptyList())
+    // Artista top: ignora unknown/hash y suma mayúsculas.
+    eq("artista top ignora unknown y hash",
+        MusicLibrary.topArtistFromCounts(
+            listOf(
+                "<unknown>" to 99,
+                "3f9a1c8e7b2d4a6f9e0c1b3d5a7f9e2c" to 50,
+                "Queen" to 3, "queen" to 2, "ABBA" to 4
+            )
+        ),
+        "Queen" to 5)
+    eq("artista top sin conocidos es null",
+        MusicLibrary.topArtistFromCounts(
+            listOf("unknown" to 3, "" to 2)
+        ),
+        null)
+
+    println("Índice de búsqueda en disco (v1.1.3)")
+    run {
+        val dir = java.nio.file.Files.createTempDirectory(
+            "pluma-index-test"
+        ).toFile()
+        val file = java.io.File(dir, "search-index.bin.gz")
+        val root = "/storage/emulated/0"
+        val now = 1_800_000_000_000L
+        val items = listOf(
+            Item("$root/Download/foto.jpg", "foto.jpg",
+                false, 12345L, now - 1000),
+            Item("$root/Music", "Music", true, 0L, now - 2000),
+            Item("$root/Music/canción.flac", "canción.flac",
+                false, 999L, now - 3000)
+        )
+        SearchIndex.save(file, root, items, now)
+        eq("índice ida y vuelta", SearchIndex.load(file, root, now), items)
+        check("índice vigente a los 6 días",
+            SearchIndex.load(
+                file, root, now + 6L * 24 * 3600 * 1000
+            ) != null)
+        // Vencido: se descarta y el archivo se borra.
+        SearchIndex.save(file, root, items, now)
+        eq("índice vencido a los 8 días se descarta",
+            SearchIndex.load(
+                file, root, now + 8L * 24 * 3600 * 1000
+            ), null)
+        check("índice vencido borra el archivo", !file.exists())
+        // Fecha futura (reloj movido): fuera.
+        SearchIndex.save(file, root, items, now + 60_000)
+        eq("índice con fecha futura se descarta",
+            SearchIndex.load(file, root, now), null)
+        // Otra raíz: fuera.
+        SearchIndex.save(file, root, items, now)
+        eq("índice de otra raíz se descarta",
+            SearchIndex.load(file, "/storage/1234-5678", now), null)
+        // Corrupto: fuera, sin tronar.
+        file.writeBytes(byteArrayOf(1, 2, 3, 4, 5))
+        eq("índice corrupto se descarta",
+            SearchIndex.load(file, root, now), null)
+        // Vacío nunca se guarda (no pisa el bueno).
+        SearchIndex.save(file, root, items, now)
+        SearchIndex.save(file, root, emptyList(), now)
+        eq("guardar vacío no pisa el índice bueno",
+            SearchIndex.load(file, root, now), items)
+        dir.deleteRecursively()
+    }
 
     println()
     println("Resultado: $passed pasaron, $failed fallaron")

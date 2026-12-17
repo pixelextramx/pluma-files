@@ -4,7 +4,7 @@
 //! `zip` que Pluma ya trae y el XML se lee con un tokenizador
 //! propio mínimo (sin librerías nuevas: la meta era sumar
 //! 150–400 KB, no los ~6 MB de Apache POI). Solo lectura: este
-//! módulo nunca modifica el archivo de el usuario y no toca la red.
+//! módulo nunca modifica el archivo de Kevin y no toca la red.
 //!
 //! Seguridad: límites de tamaño de archivo, número de entradas,
 //! tamaño descomprimido por parte y total (zip bombs), rutas
@@ -23,7 +23,7 @@ use std::path::Path;
 use crate::{display_name, PlumaError};
 
 #[path = "office_common.rs"]
-mod office_common;
+pub(crate) mod office_common;
 #[path = "office_docx.rs"]
 mod office_docx;
 #[path = "office_xlsx.rs"]
@@ -471,7 +471,7 @@ mod tests {
         let document = r#"<?xml version="1.0"?>
 <w:document xmlns:w="urn:w" xmlns:a="urn:a" xmlns:r="urn:r"><w:body>
 <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Guía de Pluma</w:t></w:r></w:p>
-<w:p><w:r><w:t>Hola </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>el usuario</w:t></w:r><w:r><w:t>: texto &amp; más</w:t></w:r></w:p>
+<w:p><w:r><w:t>Hola </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Kevin</w:t></w:r><w:r><w:t>: texto &amp; más</w:t></w:r></w:p>
 <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr><w:r><w:t>Primer punto</w:t></w:r></w:p>
 <w:tbl><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Nombre</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Precio</w:t></w:r></w:p></w:tc></w:tr>
 <w:tr><w:tc><w:p><w:r><w:t>Pluma</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>$10</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
@@ -493,7 +493,7 @@ mod tests {
         assert_eq!(doc.blocks[0].kind, "heading");
         assert_eq!(doc.blocks[0].level, 1);
         assert_eq!(doc.blocks[1].kind, "paragraph");
-        assert!(doc.blocks[1].runs.iter().any(|r| r.text == "el usuario" && r.bold));
+        assert!(doc.blocks[1].runs.iter().any(|r| r.text == "Kevin" && r.bold));
         assert!(doc.blocks[1].runs.iter().any(|r| r.text.contains("texto & más")));
         assert_eq!(doc.blocks[2].kind, "list");
         assert_eq!(doc.blocks[3].kind, "table");
@@ -703,12 +703,12 @@ mod tests {
     #[test]
     fn xml_entidades_y_atributos() {
         let events: Vec<Ev> = Xml::new(
-            r#"<w:p a="1 &amp; 2"><w:t>Hola &lt;el usuario&gt; &#241;</w:t><w:br/></w:p>"#,
+            r#"<w:p a="1 &amp; 2"><w:t>Hola &lt;Kevin&gt; &#241;</w:t><w:br/></w:p>"#,
         )
         .collect();
         assert!(matches!(&events[0], Ev::Start { name, attrs, .. }
             if name == "p" && attr(attrs, "a") == Some("1 & 2")));
-        assert!(matches!(&events[2], Ev::Text(t) if t == "Hola <el usuario> ñ"));
+        assert!(matches!(&events[2], Ev::Text(t) if t == "Hola <Kevin> ñ"));
         assert!(matches!(&events[4], Ev::Start { name, empty: true, .. } if name == "br"));
     }
 

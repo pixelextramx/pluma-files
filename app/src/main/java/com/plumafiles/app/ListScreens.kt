@@ -29,6 +29,7 @@ import uniffi.pluma_core.listArchive
 import uniffi.pluma_core.listDir
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -49,6 +50,33 @@ import java.util.Locale
  */
 
 internal fun Item.isThumbnail(): Boolean = Catalog.isThumbnail(this)
+
+/**
+ * Relleno derecho que lista/cuadrícula/álbumes reservan
+ * para la barra de desplazamiento rápido (v1.1.1): el
+ * pulgar y su franja táctil viven solo en ese espacio, así
+ * la barra nunca tapa el ⋮ de las filas ni la última
+ * columna. La vista de la barra ocupa todo el ancho para
+ * que su burbuja de fecha quepa dentro de la pantalla.
+ */
+private fun MainActivity.fastScrollReservePx(): Int =
+    kotlin.math.ceil(
+        FastScrollMath.RESERVED_DP * resources.displayMetrics.density
+    ).toInt()
+
+/**
+ * Alto exacto en px para [lines] líneas de texto de [sp]:
+ * las filas reservan siempre el mismo alto para nombre y
+ * subtítulo (con la escala de fuente del teléfono), así un
+ * nombre largo se recorta con ellipsis dentro de su caja y
+ * nunca se encima con el tamaño/fecha de abajo, y todas las
+ * celdas de la cuadrícula miden lo mismo.
+ */
+private fun MainActivity.textLinesHeightPx(sp: Float, lines: Int): Int =
+    kotlin.math.ceil(
+        sp * resources.configuration.fontScale *
+            resources.displayMetrics.density * 1.35f
+    ).toInt() * lines
 
 /** Sin ocultos salvo ajuste (v0.3.18): Recientes, Grandes
  *  y búsqueda global salen del índice completo. */
@@ -141,7 +169,7 @@ private fun MainActivity.buildFolderTabs(screen: Screen) {
             minHeight = dp(44)
             gravity = Gravity.CENTER_VERTICAL
             contentDescription = a11yLabelFor(label) +
-                if (active) ", seleccionado" else ""
+                if (active) L.t(", seleccionado") else ""
             isClickable = true
             setOnClickListener { selectFolderTab(screen, parent) }
             layoutParams = LinearLayout.LayoutParams(
@@ -150,7 +178,7 @@ private fun MainActivity.buildFolderTabs(screen: Screen) {
             ).apply { marginEnd = dp(8) }
         })
     }
-    chip("Todo · ${if (all.isNotEmpty()) all.size else mediaCounts[screen.title] ?: 0}", null)
+    chip(L.t("Todo · {0}", if (all.isNotEmpty()) all.size else mediaCounts[screen.title] ?: 0), null)
     folderTabs(all).forEach { tab ->
         chip("${tab.label} · ${tab.count}", tab.parent)
     }
@@ -177,9 +205,9 @@ private fun MainActivity.selectFolderTab(screen: Screen, parent: String?) {
     if (adapter != null && list != null) {
         applyListDiff(adapter, list, itemRows(oldItems), itemRows(visible))
     } else adapter?.notifyDataSetChanged()
-    subtitleView?.text = "${visible.size} elementos"
+    subtitleView?.text = L.t("{0} elementos", visible.size)
     currentStatusView?.let {
-        it.text = if (visible.isEmpty()) "No hay archivos en esta carpeta" else ""
+        it.text = if (visible.isEmpty()) L.t("No hay archivos en esta carpeta") else ""
         it.visibility = if (visible.isEmpty()) View.VISIBLE else View.GONE
     }
     currentListView?.setSelection(0)
@@ -193,7 +221,7 @@ private fun MainActivity.selectFolderTab(screen: Screen, parent: String?) {
 
 
 // ---------- Álbumes en Imágenes y Videos (v0.3.1) ----------
-// Como la galería que mostró el usuario: al entrar, cuadrícula de
+// Como la galería que mostró Kevin: al entrar, cuadrícula de
 // 3 columnas con un álbum por carpeta (portada = archivo más
 // reciente de la carpeta, nombre y conteo debajo). Primero
 // «Todas»/«Todos» con el total y, si hay favoritos de ese
@@ -218,7 +246,7 @@ internal fun MainActivity.isAlbumsGrid(screen: Screen): Boolean =
         albumOpen == null
 
 private fun MainActivity.albumAllLabel(title: String): String =
-    if (title == "Videos") "Todos" else "Todas"
+    if (title == "Videos") L.t("Todos") else L.t("Todas")
 
 private fun MainActivity.computeAlbums(screen: Screen, all: List<Item>): List<Album> {
     val favs = synchronized(favoritesLock) { favorites.toSet() }
@@ -250,7 +278,7 @@ internal fun MainActivity.albumsToggleBar(screen: Screen): View {
             minHeight = dp(44)
             gravity = Gravity.CENTER_VERTICAL
             contentDescription = a11yLabelFor(label) +
-                if (active) ", seleccionado" else ""
+                if (active) L.t(", seleccionado") else ""
             isClickable = true
             setOnClickListener { action() }
             layoutParams = LinearLayout.LayoutParams(
@@ -262,11 +290,11 @@ internal fun MainActivity.albumsToggleBar(screen: Screen): View {
     val mode = albumsMode(screen.title)
     // Una sola pastilla «Álbumes» (v1.0.5): con un álbum
     // abierto, tocarla regresa a la cuadrícula.
-    chip("Álbumes", mode) {
+    chip(L.t("Álbumes"), mode) {
         if (!mode) setAlbumsMode(screen, true)
         else if (albumOpen != null) closeAlbum()
     }
-    chip("${albumAllLabel(screen.title)} en lista", !mode) {
+    chip(L.t("{0} en lista", albumAllLabel(screen.title)), !mode) {
         if (mode) setAlbumsMode(screen, false)
     }
     return HorizontalScrollView(this).apply {
@@ -286,7 +314,7 @@ private fun MainActivity.setAlbumsMode(screen: Screen, on: Boolean) {
         selection.clear()
         render()
     } catch (e: Throwable) {
-        toast("No se pudo cambiar la vista")
+        toast(L.t("No se pudo cambiar la vista"))
     }
 }
 
@@ -310,7 +338,7 @@ private fun MainActivity.openAlbum(screen: Screen, album: Album) {
         }
         render()
     } catch (e: Throwable) {
-        toast("No se pudo abrir el álbum «${album.label}»")
+        toast(L.t("No se pudo abrir el álbum «{0}»", album.label))
     }
 }
 
@@ -331,7 +359,11 @@ internal fun MainActivity.albumsBody(screen: Screen): View {
     val adapter = AlbumAdapter(this, screen)
     val grid = GridView(this).apply {
         numColumns = 3
-        setPadding(dp(12), dp(10), dp(12), dp(12))
+        // Derecha: espacio reservado para la barra rápida.
+        setPadding(dp(12), dp(10), fastScrollReservePx(), dp(12))
+        clipToPadding = false
+        // La barra rápida sustituye a la del sistema.
+        isVerticalScrollBarEnabled = false
         verticalSpacing = dp(8)
         horizontalSpacing = dp(8)
     }
@@ -354,6 +386,59 @@ internal fun MainActivity.albumsBody(screen: Screen): View {
         )
     }
     frame.addView(status)
+    // Barra rápida también en álbumes (v1.1.0). Ocupa todo
+    // el ancho para que la burbuja quepa; solo captura la
+    // franja derecha reservada en el relleno de la cuadrícula.
+    val fastBar = FastScrollBar(this).apply {
+        layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        contentDescription =
+            L.t("Barra de desplazamiento rápido")
+        onScrub = { fraction, dragging ->
+            if (albums.isNotEmpty()) {
+                val index = FastScrollMath.indexForFraction(
+                    albums.size, fraction
+                )
+                grid.setSelection(index)
+                bubbleText = if (dragging) {
+                    val album = albums.getOrNull(index)
+                    // Fecha día/mes del álbum, como en la
+                    // lista; sin fecha, su inicial.
+                    FastScrollMath.bubbleDateLabel(
+                        album?.latestMs ?: 0L, L.isEnglish
+                    ).ifEmpty {
+                        album?.label?.firstOrNull()?.uppercase()
+                    }
+                } else null
+            }
+        }
+    }
+    frame.addView(fastBar)
+    grid.setOnScrollListener(object :
+        AbsListView.OnScrollListener {
+        override fun onScrollStateChanged(
+            view: AbsListView?, state: Int
+        ) {
+            // Al parar, rellenar las celdas visibles: las
+            // portadas que quedaron fuera de la cola durante
+            // el desplazamiento se piden de nuevo (v1.1.1).
+            if (state == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                rebindVisible(adapter, grid)
+            }
+        }
+        override fun onScroll(
+            view: AbsListView?, first: Int, visible: Int,
+            total: Int
+        ) {
+            if (total > 0) {
+                fastBar.setFraction(
+                    FastScrollMath.fractionForIndex(total, first)
+                )
+            }
+        }
+    })
     currentListView = grid
     currentAdapter = adapter
     currentStatusView = status
@@ -385,14 +470,14 @@ internal fun MainActivity.albumsBody(screen: Screen): View {
         albums = try {
             computeAlbums(screen, loaded)
         } catch (e: Throwable) {
-            toast("No se pudieron armar los álbumes")
+            toast(L.t("No se pudieron armar los álbumes"))
             emptyList()
         }
         applyListDiff(
             adapter, grid, albumRows(oldAlbums), albumRows(albums)
         )
         // v0.3.2: volver de un álbum deja la cuadrícula en
-        // ese álbum, no arriba del todo (salvo que el usuario ya
+        // ese álbum, no arriba del todo (salvo que Kevin ya
         // se haya movido mientras cargaba).
         if (stack.last() == screen && albums.isNotEmpty()) {
             val anchor = savedAnchors[listKey]
@@ -412,10 +497,10 @@ internal fun MainActivity.albumsBody(screen: Screen): View {
         if (stack.last() == screen && picker == null &&
             selection.isEmpty()
         ) {
-            subtitleView?.text = "${loaded.size} elementos"
+            subtitleView?.text = L.t("{0} elementos", loaded.size)
         }
         status.text = when {
-            error != null -> error
+            error != null -> L.t(error)
             loaded.isEmpty() -> emptyText(screen)
             else -> ""
         }
@@ -423,7 +508,7 @@ internal fun MainActivity.albumsBody(screen: Screen): View {
             if (status.text.isEmpty()) View.GONE else View.VISIBLE
     }
     if (loading && albums.isEmpty()) {
-        status.text = "Cargando…"
+        status.text = L.t("Cargando…")
         status.visibility = View.VISIBLE
     }
     return frame
@@ -434,11 +519,13 @@ internal fun MainActivity.albumsBody(screen: Screen): View {
  *  incluida selección y favorito. */
 internal fun MainActivity.itemRows(list: List<Item>): List<ListDiff.Row> {
     val favs = synchronized(favoritesLock) { favorites.toSet() }
+    val tagMap = synchronized(tagsLock) { tags.toMap() }
     return list.map {
         ListDiff.Row(
             it.path,
             "${it.name}|${it.isDir}|${it.sizeBytes}|${it.modifiedMs}" +
-                "|${it.path in selection}|${it.path in favs}"
+                "|${it.path in selection}|${it.path in favs}" +
+                "|${tagMap[it.path] ?: ""}"
         )
     }
 }
@@ -480,15 +567,37 @@ internal fun MainActivity.applyListDiff(
     return result
 }
 
+/**
+ * Rellena de nuevo las filas/celdas visibles (v1.1.1): al
+ * parar el desplazamiento, las miniaturas que la cola
+ * descartó por viejas durante el arrastre se vuelven a
+ * pedir para lo que sí se está viendo. Las que ya están en
+ * caché se pintan al instante en el mismo relleno, sin
+ * parpadeo. Una fila que falle no tumba la lista.
+ */
+private fun rebindVisible(adapter: BaseAdapter, list: AbsListView) {
+    val first = list.firstVisiblePosition
+    for (i in 0 until list.childCount) {
+        val pos = first + i
+        if (pos < 0 || pos >= adapter.count) continue
+        try {
+            adapter.getView(pos, list.getChildAt(i), list)
+        } catch (e: Throwable) {
+            // Una fila que falla no tumba la lista.
+        }
+    }
+}
+
 internal class AlbumAdapter(
     private val act: MainActivity,
     private val screen: Screen
 ) : BaseAdapter() {
     override fun getCount() = act.albums.size
-    override fun getItem(position: Int) = act.albums[position]
+    override fun getItem(position: Int) = act.albums.getOrNull(position)
     override fun hasStableIds() = true
     override fun getItemId(position: Int) =
-        ListDiff.stableId(act.albums[position].key)
+        act.albums.getOrNull(position)
+            ?.let { ListDiff.stableId(it.key) } ?: position.toLong()
 
     override fun getView(
         position: Int, convertView: View?, parent: ViewGroup
@@ -545,20 +654,37 @@ internal class AlbumAdapter(
             })
         })
         cell.addView(coverBox)
+        // Altos fijos de una línea (v1.1.1): todas las
+        // tarjetas miden lo mismo y el nombre recortado
+        // nunca se encima con el conteo/fecha.
         cell.addView(TextView(act).apply {
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(act.pal.text)
             maxLines = 1
+            minLines = 1
+            includeFontPadding = false
+            gravity = Gravity.CENTER_VERTICAL
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(act.dp(2), act.dp(6), act.dp(2), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                act.textLinesHeightPx(14f, 1) + act.dp(6)
+            )
         })
         cell.addView(TextView(act).apply {
             textSize = 12.5f
             setTextColor(act.pal.accent)
             maxLines = 1
+            minLines = 1
+            includeFontPadding = false
+            gravity = Gravity.CENTER_VERTICAL
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(act.dp(2), 0, act.dp(2), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                act.textLinesHeightPx(12.5f, 1)
+            )
         })
         return cell
     }
@@ -576,15 +702,15 @@ internal class AlbumAdapter(
         // Textos primero: aunque la portada falle, la tarjeta
         // siempre dice qué álbum es y cuántos trae.
         (cell.getChildAt(1) as TextView).text =
-            if (album.key == act.albumFavKey) "Favoritos" else album.label
+            if (album.key == act.albumFavKey) L.t("Favoritos") else album.label
         cell.contentDescription =
-            "Álbum ${if (album.key == act.albumFavKey) "Favoritos" else album.label}, " +
+            L.t("Álbum {0}, ", if (album.key == act.albumFavKey) L.t("Favoritos") else album.label) +
             "${album.count} " +
-            if (screen.title == "Videos") "videos" else "fotos"
+            if (screen.title == "Videos") L.t("videos") else L.t("fotos")
         val noun = if (screen.title == "Videos") {
-            if (album.count == 1) "video" else "videos"
+            if (album.count == 1) L.t("video") else L.t("videos")
         } else {
-            if (album.count == 1) "foto" else "fotos"
+            if (album.count == 1) L.t("foto") else L.t("fotos")
         }
         val whenText = relativeTime(album.latestMs)
         (cell.getChildAt(2) as TextView).text =
@@ -673,8 +799,13 @@ internal fun MainActivity.restoreAnchor(
     val pos = resolveAnchorIndex(anchor, paths)
     val top = if (anchor.grid == (list is GridView)) anchor.top else 0
     list.post {
-        if (list is ListView) list.setSelectionFromTop(pos, top)
-        else list.setSelection(pos)
+        // v1.0.7: al correr el post la lista pudo vaciarse o
+        // encogerse; sin guarda, setSelection pedía getItemId(0)
+        // sobre lista vacía y cerraba la app (diagnóstico Kevin).
+        val safe = safeRestoreIndex(pos, list.adapter?.count ?: 0)
+            ?: return@post
+        if (list is ListView) list.setSelectionFromTop(safe, top)
+        else list.setSelection(safe)
     }
     return pos
 }
@@ -691,7 +822,7 @@ internal fun MainActivity.updateVisibleList(screen: Screen, freshAll: List<Item>
     // nuevos (MediaStore, reconciliación Rust o re-escaneo).
     if (isAlbumsGrid(screen)) {
         // v0.3.2: ancla por álbum, para que un archivo nuevo
-        // que reordene los álbumes no mueva a el usuario de sitio.
+        // que reordene los álbumes no mueva a Kevin de sitio.
         val albumAnchor = makeScrollAnchor(
             albums.map { it.key },
             list.firstVisiblePosition,
@@ -714,7 +845,7 @@ internal fun MainActivity.updateVisibleList(screen: Screen, freshAll: List<Item>
             adapter, list, albumRows(oldAlbums), albumRows(albums)
         )
         if (selection.isEmpty())
-            subtitleView?.text = "${freshAll.size} elementos"
+            subtitleView?.text = L.t("{0} elementos", freshAll.size)
         currentStatusView?.let {
             it.text = if (freshAll.isEmpty()) emptyText(screen) else ""
             it.visibility = if (freshAll.isEmpty()) View.VISIBLE else View.GONE
@@ -759,19 +890,19 @@ internal fun MainActivity.updateVisibleList(screen: Screen, freshAll: List<Item>
         adapter, list, itemRows(oldItems), itemRows(fresh)
     )
     if (selection.isEmpty())
-        subtitleView?.text = "${fresh.size} elementos"
+        subtitleView?.text = L.t("{0} elementos", fresh.size)
     else
-        selectionTitleView?.text = "${selection.size} seleccionado(s)"
+        selectionTitleView?.text = L.t("{0} seleccionado(s)", selection.size)
     currentStatusView?.let {
         it.text = when {
             fresh.isNotEmpty() -> ""
             albumOpen == albumFavKey && albumOpenCategory == screen.title ->
-                if (screen.title == "Videos") "Ya no hay videos favoritos"
-                else "Ya no hay fotos favoritas"
+                if (screen.title == "Videos") L.t("Ya no hay videos favoritos")
+                else L.t("Ya no hay fotos favoritas")
             albumOpen != null && albumOpenCategory == screen.title ->
-                "No hay archivos en este álbum"
+                L.t("No hay archivos en este álbum")
             isTabbedCategory(screen) && allItems.isNotEmpty() ->
-                "No hay archivos en esta carpeta"
+                L.t("No hay archivos en esta carpeta")
             else -> emptyText(screen)
         }
         it.visibility = if (fresh.isEmpty()) View.VISIBLE else View.GONE
@@ -789,7 +920,7 @@ internal fun MainActivity.updateVisibleList(screen: Screen, freshAll: List<Item>
     }
 }
 
-/** Cuando el escaneo termina y el usuario ya está viendo la
+/** Cuando el escaneo termina y Kevin ya está viendo la
  *  categoría desde MediaStore (o Recientes/Grandes del escaneo
  *  anterior), la lista se reconcilia en su sitio. */
 internal fun MainActivity.reconcileVisible(screen: Screen, cache: List<Item>) {
@@ -813,51 +944,54 @@ internal fun MainActivity.reconcileVisible(screen: Screen, cache: List<Item>) {
 internal fun MainActivity.headerFor(screen: Screen): View {
     if (selection.isNotEmpty()) return selectionHeader()
     val subtitle = when (screen.kind) {
-        Kind.HOME -> "Navega, ligero como una pluma"
+        Kind.HOME -> L.t("Navega, ligero como una pluma")
         Kind.FOLDER -> (screen.path ?: rootPath)
-            .removePrefix(rootPath).ifEmpty { "Almacenamiento interno" }
+            .removePrefix(rootPath).ifEmpty { L.t("Almacenamiento interno") }
         Kind.TRASH -> if (itemsScreen == screen)
-            "${itemsCount} elementos en la papelera"
-        else "Lo borrado vive aquí hasta que lo vacíes"
+            L.t("{0} elementos en la papelera", itemsCount)
+        else L.t("Lo borrado vive aquí hasta que lo vacíes")
         Kind.SEARCH -> if (pendingLocalSearch?.first == screen.query)
-            "Resultados en esta ventana"
-        else "Resultados en todo el almacenamiento"
+            L.t("Resultados en esta ventana")
+        else L.t("Resultados en todo el almacenamiento")
         Kind.FAVORITES -> if (itemsScreen == screen)
-            "${itemsCount} favorito(s)"
-        else "Tus archivos marcados como favoritos"
+            L.t("{0} favorito(s)", itemsCount)
+        else L.t("Tus archivos marcados como favoritos")
+        Kind.TAGS -> if (itemsScreen == screen)
+            L.t("{0} elemento(s) con esta etiqueta", itemsCount)
+        else L.t("Archivos y carpetas con esta etiqueta")
         Kind.DUPLICATES -> when {
-            duplicateLoading -> "Buscando copias exactas…"
+            duplicateLoading -> L.t("Buscando copias exactas…")
             duplicateGroups.isNotEmpty() ->
-                "${duplicateGroups.size} grupo(s) · " +
-                    "${humanSize(duplicateGroups.sumOf { it.recoverableBytes })} recuperables"
-            duplicateReport != null -> "Sin duplicados exactos"
-            else -> "Copias exactas de tus archivos"
+                L.t("{0} grupo(s) · ", duplicateGroups.size) +
+                    L.t("{0} recuperables", humanSize(duplicateGroups.sumOf { it.recoverableBytes }))
+            duplicateReport != null -> L.t("Sin duplicados exactos")
+            else -> L.t("Copias exactas de tus archivos")
         }
         Kind.SPACE_MAP -> {
             val cached = spaceCache[screen.path ?: rootPath]?.map
             when {
                 spaceLoadingPath == (screen.path ?: rootPath) ->
-                    "Calculando espacio…"
+                    L.t("Calculando espacio…")
                 cached != null ->
                     "${humanSize(RustSafe.count(cached.totalBytes))} · " +
-                        "${RustSafe.formatCount(cached.fileCount)} archivo(s)"
-                else -> "Qué carpetas pesan más"
+                        L.t("{0} archivo(s)", RustSafe.formatCount(cached.fileCount))
+                else -> L.t("Qué carpetas pesan más")
             }
         }
         Kind.ARCHIVE -> if (screen.query.isNullOrEmpty())
-            "Comprimido · ${File(screen.path ?: "").name}"
-        else "Comprimido · /${screen.query}"
+            L.t("Comprimido · {0}", File(screen.path ?: "").name)
+        else L.t("Comprimido · /{0}", screen.query)
         // Categorías/Recientes/Grandes: solo el conteo real de
         // ESTA ventana; mientras carga, el conteo de Inicio en
         // categorías o «Cargando…», nunca el de otra pantalla.
         else -> when {
             itemsScreen == screen && itemsCount > 0 ->
-                "${itemsCount} elementos"
+                L.t("{0} elementos", itemsCount)
             screen.kind == Kind.CATEGORY ->
-                mediaCounts[screen.title]?.let { "$it elementos" }
-                    ?: "Cargando…"
-            itemsScreen == screen -> "${itemsCount} elementos"
-            else -> "Cargando…"
+                mediaCounts[screen.title]?.let { L.t("{0} elementos", it) }
+                    ?: L.t("Cargando…")
+            itemsScreen == screen -> L.t("{0} elementos", itemsCount)
+            else -> L.t("Cargando…")
         }
     }
     // Álbum abierto (v0.3.1): el encabezado lleva su nombre y
@@ -866,8 +1000,24 @@ internal fun MainActivity.headerFor(screen: Screen): View {
         albumOpenCategory == screen.title &&
         screen.kind == Kind.CATEGORY
     ) albumOpenLabel else null
+    // El título guardado es identidad en español (categorías,
+    // Favoritos, Papelera...); se traduce solo al mostrarlo.
+    // Carpetas y comprimidos llevan nombre del usuario: intacto,
+    // salvo la raíz interna.
+    val displayTitle = when {
+        albumTitle != null -> albumTitle
+        screen.kind == Kind.TAGS -> L.t(
+            "Etiqueta · {0}",
+            L.t(TagRules.color(screen.path)?.label ?: screen.title)
+        )
+        screen.kind == Kind.FOLDER || screen.kind == Kind.ARCHIVE ->
+            if (screen.title == "Almacenamiento interno" ||
+                screen.title == "Interno"
+            ) L.t(screen.title) else screen.title
+        else -> L.t(screen.title)
+    }
     return header(
-        albumTitle ?: screen.title, subtitle,
+        displayTitle, subtitle,
         showBack = stack.size > 1, screen = screen
     ) {
         when {
@@ -928,8 +1078,8 @@ internal fun MainActivity.breadcrumbs(path: String): View {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             minHeight = dp(44)
             gravity = Gravity.CENTER_VERTICAL
-            contentDescription = "Carpeta $label" +
-                if (current) ", carpeta actual" else ""
+            contentDescription = L.t("Carpeta {0}", label) +
+                if (current) L.t(", carpeta actual") else ""
             isClickable = true
             setOnClickListener {
                 if (!current) {
@@ -943,7 +1093,7 @@ internal fun MainActivity.breadcrumbs(path: String): View {
                         }
                     } else {
                         stack.add(Screen(Kind.FOLDER,
-                            File(target).name.ifEmpty { "Interno" }, target))
+                            File(target).name.ifEmpty { L.t("Interno") }, target))
                     }
                     render()
                 }
@@ -953,7 +1103,7 @@ internal fun MainActivity.breadcrumbs(path: String): View {
             ).apply { marginEnd = dp(6) }
         })
     }
-    chip("Interno", rootPath, parts.isEmpty())
+    chip(L.t("Interno"), rootPath, parts.isEmpty())
     var acc = rootPath
     parts.forEachIndexed { i, part ->
         acc = "$acc/$part"
@@ -978,7 +1128,11 @@ internal fun MainActivity.listBody(screen: Screen): View {
     val list: AbsListView = if (gridMode && screen.kind != Kind.TRASH) {
         GridView(this).apply {
             numColumns = 3
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            // Derecha: espacio reservado para la barra
+            // rápida, fuera de la última columna.
+            setPadding(dp(10), dp(10), fastScrollReservePx(), dp(10))
+            clipToPadding = false
+            isVerticalScrollBarEnabled = false
             verticalSpacing = dp(10)
             horizontalSpacing = dp(10)
         }
@@ -986,6 +1140,12 @@ internal fun MainActivity.listBody(screen: Screen): View {
         ListView(this).apply {
             divider = android.graphics.drawable.ColorDrawable(pal.divider)
             dividerHeight = 1
+            // Derecha: espacio reservado para la barra
+            // rápida; el ⋮ de cada fila queda a su izquierda
+            // y siempre se puede tocar.
+            setPadding(0, 0, fastScrollReservePx(), 0)
+            clipToPadding = false
+            isVerticalScrollBarEnabled = false
         }
     }
     list.adapter = adapter
@@ -1024,6 +1184,71 @@ internal fun MainActivity.listBody(screen: Screen): View {
         )
     }
     frame.addView(status)
+    // Barra lateral de desplazamiento rápido (v1.1.0):
+    // arrastrar para subir/bajar sin swipe; en fotos y
+    // videos la burbuja dice la fecha a la que vas, como
+    // en el video que mandó Kevin. Ocupa todo el ancho para
+    // que la burbuja quepa dentro de la pantalla; solo
+    // captura la franja derecha reservada en el relleno de
+    // la lista, así no tapa el ⋮ (v1.1.1).
+    val fastBar = FastScrollBar(this).apply {
+        layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        contentDescription =
+            L.t("Barra de desplazamiento rápido")
+        onScrub = { fraction, dragging ->
+            if (items.isNotEmpty()) {
+                val index = FastScrollMath.indexForFraction(
+                    items.size, fraction
+                )
+                list.setSelection(index)
+                bubbleText = if (dragging) {
+                    val item = items.getOrNull(index)
+                    when {
+                        item == null -> null
+                        screen.title == "Imágenes" ||
+                            screen.title == "Videos" ->
+                            // Fecha día/mes; sin fecha en el
+                            // archivo, su inicial (nunca una
+                            // burbuja vacía o cortada).
+                            FastScrollMath.bubbleDateLabel(
+                                item.modifiedMs, L.isEnglish
+                            ).ifEmpty {
+                                item.name.firstOrNull()?.uppercase()
+                            }
+                        else -> item.name.firstOrNull()
+                            ?.uppercase()
+                    }
+                } else null
+            }
+        }
+    }
+    frame.addView(fastBar)
+    list.setOnScrollListener(object :
+        AbsListView.OnScrollListener {
+        override fun onScrollStateChanged(
+            view: AbsListView?, state: Int
+        ) {
+            // Al parar, rellenar lo visible: las miniaturas
+            // descartadas de la cola durante el arrastre se
+            // piden de nuevo para las filas que se ven.
+            if (state == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                rebindVisible(adapter, list)
+            }
+        }
+        override fun onScroll(
+            view: AbsListView?, first: Int, visible: Int,
+            total: Int
+        ) {
+            if (total > 0) {
+                fastBar.setFraction(
+                    FastScrollMath.fractionForIndex(total, first)
+                )
+            }
+        }
+    })
     currentListView = list
     currentAdapter = adapter
     currentStatusView = status
@@ -1070,7 +1295,7 @@ internal fun MainActivity.listBody(screen: Screen): View {
             adapter, list, itemRows(oldItems), itemRows(visible)
         )
         // v0.3.2: restaurar el ancla sobre la lista ya cargada,
-        // salvo que el usuario ya se haya movido mientras cargaba
+        // salvo que Kevin ya se haya movido mientras cargaba
         // (su scroll manda) o que el ancla ya se haya aplicado
         // sobre la pintura instantánea y siga en su sitio.
         if (stack.last() == screen && visible.isNotEmpty()) {
@@ -1092,45 +1317,48 @@ internal fun MainActivity.listBody(screen: Screen): View {
         // subtítulo con el conteo real de esta ventana.
         if (stack.last() == screen && picker == null && selection.isEmpty()) {
             subtitleView?.text = when (screen.kind) {
-                Kind.CATEGORY, Kind.RECENT, Kind.LARGE -> "${visible.size} elementos"
-                Kind.FAVORITES -> "${visible.size} favorito(s)"
-                Kind.TRASH -> "${visible.size} elementos en la papelera"
+                Kind.CATEGORY, Kind.RECENT, Kind.LARGE -> L.t("{0} elementos", visible.size)
+                Kind.FAVORITES -> L.t("{0} favorito(s)", visible.size)
+                Kind.TAGS -> L.t("{0} elemento(s) con esta etiqueta", visible.size)
+                Kind.TRASH -> L.t("{0} elementos en la papelera", visible.size)
                 else -> subtitleView?.text
             }
         }
         status.text = when {
-            error != null -> error
+            error != null -> L.t(error)
             visible.isEmpty() && albumOpen == albumFavKey &&
                 albumOpenCategory == screen.title ->
-                if (screen.title == "Videos") "Ya no hay videos favoritos"
-                else "Ya no hay fotos favoritas"
+                if (screen.title == "Videos") L.t("Ya no hay videos favoritos")
+                else L.t("Ya no hay fotos favoritas")
             visible.isEmpty() && albumOpen != null &&
                 albumOpenCategory == screen.title ->
-                "No hay archivos en este álbum"
+                L.t("No hay archivos en este álbum")
             visible.isEmpty() && isTabbedCategory(screen) &&
-                loaded.isNotEmpty() -> "No hay archivos en esta carpeta"
+                loaded.isNotEmpty() -> L.t("No hay archivos en esta carpeta")
             visible.isEmpty() -> emptyText(screen)
             else -> ""
         }
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
     }
     if (loading && items.isEmpty()) {
-        status.text = "Cargando…"
+        status.text = L.t("Cargando…")
         status.visibility = View.VISIBLE
     }
     return frame
 }
 
 private fun MainActivity.emptyText(screen: Screen): String = when (screen.kind) {
-    Kind.TRASH -> "La papelera está vacía"
-    Kind.SEARCH -> "Sin resultados para «${screen.query}»"
-    Kind.FOLDER -> "Esta carpeta está vacía"
-    Kind.ARCHIVE -> "Este comprimido está vacío"
-    Kind.FAVORITES -> "Aún no tienes favoritos.\n" +
-        "Marca uno desde su menú: «Marcar como favorito»"
-    Kind.DUPLICATES -> "No se encontraron duplicados exactos"
-    Kind.SPACE_MAP -> "Esta carpeta está vacía"
-    else -> "No hay archivos aquí todavía"
+    Kind.TRASH -> L.t("La papelera está vacía")
+    Kind.SEARCH -> L.t("Sin resultados para «{0}»", screen.query)
+    Kind.FOLDER -> L.t("Esta carpeta está vacía")
+    Kind.ARCHIVE -> L.t("Este comprimido está vacío")
+    Kind.FAVORITES -> L.t("Aún no tienes favoritos.\n") +
+        L.t("Marca uno desde su menú: «Marcar como favorito»")
+    Kind.TAGS -> L.t("Nada con esta etiqueta todavía.\n") +
+        L.t("Marca un archivo desde su menú: «Etiqueta»")
+    Kind.DUPLICATES -> L.t("No se encontraron duplicados exactos")
+    Kind.SPACE_MAP -> L.t("Esta carpeta está vacía")
+    else -> L.t("No hay archivos aquí todavía")
 }
 
 internal fun MainActivity.sorted(list: List<Item>): List<Item> =
@@ -1191,15 +1419,15 @@ internal fun MainActivity.loadItems(screen: Screen, done: (List<Item>, String?) 
                             !cacheNow.isNullOrEmpty() ->
                                 sorted(scanCategoryList(cat, cacheNow))
                             media == null -> {
-                                error = "No se pudo leer el índice " +
-                                    "de Android.\nEscaneando tu " +
-                                    "almacenamiento, un momento…"
+                                error = L.t("No se pudo leer el índice ") +
+                                    L.t("de Android.\nEscaneando tu ") +
+                                    L.t("almacenamiento, un momento…")
                                 emptyList()
                             }
                             media.isEmpty() &&
                                 (mediaCounts[cat.title] ?: 0) > 0 -> {
-                                error = "Escaneando tu " +
-                                    "almacenamiento por primera vez…"
+                                error = L.t("Escaneando tu ") +
+                                    L.t("almacenamiento por primera vez…")
                                 emptyList()
                             }
                             else -> media
@@ -1224,6 +1452,22 @@ internal fun MainActivity.loadItems(screen: Screen, done: (List<Item>, String?) 
                     sorted(existing.map {
                         val f = File(it)
                         Item(it, f.name, false, f.length(), f.lastModified())
+                    })
+                }
+                Kind.TAGS -> {
+                    // Solo se muestra lo que existe; la marca
+                    // no se poda aquí (lo de la papelera debe
+                    // conservarla al restaurar). La limpieza
+                    // de marcas huérfanas va al arrancar.
+                    val colorId = screen.path ?: ""
+                    val marked = synchronized(tagsLock) {
+                        TagRules.pathsFor(tags, colorId)
+                    }
+                    val existing = marked.filter { File(it).exists() }
+                    sorted(existing.map {
+                        val f = File(it)
+                        Item(it, f.name, f.isDirectory, f.length(),
+                            f.lastModified())
                     })
                 }
                 Kind.RECENT -> visibleItems(scanCache ?: emptyList())
@@ -1273,10 +1517,10 @@ internal fun MainActivity.loadItems(screen: Screen, done: (List<Item>, String?) 
         } catch (e: Throwable) {
             error = (e as? uniffi.pluma_core.PlumaException.Io)?.detail
                 ?: if (e is UnsatisfiedLinkError || e is NoClassDefFoundError)
-                    "El motor interno no pudo cargar en este teléfono.\n" +
-                    "Avísale a el usuario con una captura de esta pantalla."
-                else "No se pudo abrir.\nAndroid protege algunas carpetas " +
-                "(como Android/data de otras apps)."
+                    L.t("El motor interno no pudo cargar en este teléfono.\n") +
+                    L.t("Avísale a Kevin con una captura de esta pantalla.")
+                else L.t("No se pudo abrir.\nAndroid protege algunas carpetas ") +
+                L.t("(como Android/data de otras apps).")
             emptyList()
         }
         runOnUiThread {
@@ -1292,7 +1536,7 @@ internal fun MainActivity.loadItems(screen: Screen, done: (List<Item>, String?) 
             if (needsScan && scanCache == null && scanning &&
                 !(screen.kind == Kind.SEARCH && pendingLocalSearch?.first == screen.query)
             ) {
-                done(emptyList(), "Escaneando tu almacenamiento por primera vez…")
+                done(emptyList(), L.t("Escaneando tu almacenamiento por primera vez…"))
             } else {
                 done(result, error)
             }
@@ -1302,10 +1546,11 @@ internal fun MainActivity.loadItems(screen: Screen, done: (List<Item>, String?) 
 
 internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
     override fun getCount() = act.items.size
-    override fun getItem(position: Int) = act.items[position]
+    override fun getItem(position: Int) = act.items.getOrNull(position)
     override fun hasStableIds() = true
     override fun getItemId(position: Int) =
-        ListDiff.stableId(act.items[position].path)
+        act.items.getOrNull(position)
+            ?.let { ListDiff.stableId(it.path) } ?: position.toLong()
 
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
         val item = act.items[position]
@@ -1348,6 +1593,16 @@ internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
         })
+        // Punto de etiqueta (v1.0.6) en la esquina del icono,
+        // visible en lista y cuadrícula sin mover el texto.
+        iconBox.addView(View(act).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                act.dp(16), act.dp(16), Gravity.BOTTOM or Gravity.END
+            ).apply {
+                marginEnd = act.dp(3); bottomMargin = act.dp(3)
+            }
+        })
         row.addView(iconBox)
         val texts = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -1355,19 +1610,44 @@ internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ) else LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
+        // Altos reservados y fijos (v1.1.1): el nombre tiene
+        // su caja de 1 línea en lista y 2 en cuadrícula, y el
+        // tamaño/fecha la suya debajo. Un nombre largo se
+        // recorta con ellipsis dentro de su caja —nunca se
+        // encima con el subtítulo— y todas las celdas de la
+        // cuadrícula miden lo mismo. En cuadrícula el recorte
+        // es al final: el de en medio con varias líneas es el
+        // que Android medía mal y dibujaba sobre el subtítulo.
+        val nameSp = if (grid) 12.5f else 15.5f
+        val nameLines = if (grid) 2 else 1
         texts.addView(TextView(act).apply {
-            textSize = if (grid) 12.5f else 15.5f
+            textSize = nameSp
             setTextColor(act.pal.text)
-            maxLines = if (grid) 2 else 1
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-            if (grid) gravity = Gravity.CENTER
+            maxLines = nameLines
+            minLines = nameLines
+            includeFontPadding = false
+            ellipsize = if (grid) android.text.TextUtils.TruncateAt.END
+            else android.text.TextUtils.TruncateAt.MIDDLE
+            gravity = if (grid) Gravity.CENTER
+            else Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                act.textLinesHeightPx(nameSp, nameLines)
+            )
         })
         texts.addView(TextView(act).apply {
             textSize = 12.5f
             setTextColor(act.pal.muted)
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-            if (grid) gravity = Gravity.CENTER
+            minLines = 1
+            includeFontPadding = false
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = if (grid) Gravity.CENTER
+            else Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                act.textLinesHeightPx(12.5f, 1)
+            ).apply { topMargin = act.dp(2) }
         })
         row.addView(texts)
         if (!grid) {
@@ -1426,16 +1706,31 @@ internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
         if (!selected && !item.isDir &&
             (item.extension in IMAGE_EXTS || item.extension in VIDEO_EXTS)
         ) {
-            act.loadThumb(item, thumb)
+            // La celda de cuadrícula es mucho más ancha que
+            // el icono de lista: pedir la miniatura a su
+            // tamaño real en vez de estirar la de 192 px.
+            act.loadThumb(item, thumb, targetPx = if (grid) 320 else 192)
         }
         val texts = row.getChildAt(1) as LinearLayout
         val isFav = !item.isDir && synchronized(act.favoritesLock) {
             item.path in act.favorites
         }
+        val tag = act.tagColorFor(item)
+        val tagDot = iconBox.getChildAt(2)
+        if (tag != null) {
+            tagDot.visibility = View.VISIBLE
+            tagDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(tag.argb)
+                setStroke(act.dp(2).coerceAtLeast(1), Color.WHITE)
+            }
+        } else {
+            tagDot.visibility = View.GONE
+        }
         (texts.getChildAt(0) as TextView).text =
-            if (isFav) "${item.name} · favorito" else item.name
+            if (isFav) L.t("{0} · favorito", item.name) else item.name
         val sub = texts.getChildAt(1) as TextView
-        // v0.2.6: sin rutas en ninguna lista (pedido de el usuario):
+        // v0.2.6: sin rutas en ninguna lista (pedido de Kevin):
         // el subtítulo es «tamaño · tiempo relativo» y en
         // carpetas «Carpeta · tiempo». La ruta completa sigue
         // en ⋮ → Detalles y, en la papelera, al restaurar.
@@ -1447,28 +1742,34 @@ internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
                     act.trashDeletedAt(item.name) ?: item.modifiedMs
                 )
                 when {
-                    deleted == null -> "En la papelera"
-                    deleted.first().isDigit() -> "Borrado el $deleted"
-                    else -> "Borrado $deleted"
+                    deleted == null -> L.t("En la papelera")
+                    deleted.first().isDigit() -> L.t("Borrado el {0}", deleted)
+                    else -> L.t("Borrado {0}", deleted)
                 }
             }
             act.stack.last().kind == Kind.ARCHIVE ->
                 // Dentro de un ZIP/RAR/7z no hay fecha por entrada.
-                if (item.isDir) "Carpeta" else humanSize(item.sizeBytes)
+                if (item.isDir) L.t("Carpeta") else humanSize(item.sizeBytes)
             item.isDir ->
-                if (whenText != null) "Carpeta · $whenText" else "Carpeta"
+                if (whenText != null) L.t("Carpeta · {0}", whenText) else L.t("Carpeta")
             else -> listOfNotNull(humanSize(item.sizeBytes), whenText)
                 .joinToString(" · ")
         }
-        row.contentDescription = when {
-            item.isDir -> "Carpeta ${item.name}"
-            selected -> "${item.name}, seleccionado"
-            isFav -> "${item.name}, favorito"
-            else -> item.name
+        row.contentDescription = buildString {
+            append(
+                when {
+                    item.isDir -> L.t("Carpeta {0}", item.name)
+                    selected -> L.t("{0}, seleccionado", item.name)
+                    isFav -> L.t("{0}, favorito", item.name)
+                    else -> item.name
+                }
+            )
+            if (tag != null)
+                append(L.t(", etiqueta {0}", L.t(tag.label.lowercase())))
         }
         if (!grid) {
             val dots = row.getChildAt(2)
-            dots.contentDescription = "Opciones de ${item.name}"
+            dots.contentDescription = L.t("Opciones de {0}", item.name)
             dots.setOnClickListener {
                 if (act.stack.last().kind == Kind.TRASH) act.showTrashItemMenu(item)
                 else act.showItemMenu(item)
@@ -1486,7 +1787,19 @@ internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
  *  La clave lleva fecha y tamaño: si el archivo cambia, la
  *  miniatura vieja no se reutiliza. El tag se fija siempre
  *  para que una miniatura tardía no pinte sobre otra celda
- *  reciclada. */
+ *  reciclada.
+ *
+ *  v1.1.1: la decodificación ya no va directa a un pool
+ *  FIFO sin límite. Al desplazar rápido se acumulaban
+ *  cientos de trabajos de celdas ya fuera de pantalla y las
+ *  visibles al parar esperaban detrás de todos (miniatura
+ *  genérica). Ahora manda [ThumbJobs]: lo último pedido va
+ *  primero, la misma clave no se decodifica dos veces, la
+ *  cola tiene tope (salen los pedidos viejos) y antes de
+ *  decodificar se comprueba que alguna celda siga esperando
+ *  esa clave; si ya nadie la espera, se salta sin gastar
+ *  tiempo. Al parar el desplazamiento, la lista rellena lo
+ *  visible y vuelve a pedir lo que hubiera quedado fuera. */
 internal fun MainActivity.loadThumb(item: Item, target: ImageView, targetPx: Int = 192) {
     val cacheKey =
         "${item.path}|${item.modifiedMs}|${item.sizeBytes}@$targetPx"
@@ -1497,18 +1810,121 @@ internal fun MainActivity.loadThumb(item: Item, target: ImageView, targetPx: Int
         target.visibility = View.VISIBLE
         return
     }
-    thumbPool.execute {
-        val bmp = try {
-            decodeThumb(item, targetPx)
+    ThumbJobs.request(this, item, targetPx, cacheKey, target)
+}
+
+/**
+ * Cola de decodificación de miniaturas (v1.1.1). Solo se
+ * entregan al pool de la actividad los trabajos que van a
+ * correr ya (máximo [ThumbPolicy.MAX_RUNNING]); el resto
+ * espera aquí en orden LIFO acotado, para poder descartar
+ * lo viejo y saltar lo que ya nadie espera. Referencias
+ * débiles a actividad y celdas: nada se retiene si la
+ * pantalla se cierra o la celda se recicla.
+ */
+private object ThumbJobs {
+
+    private class Job(
+        val key: String,
+        val item: Item,
+        val targetPx: Int,
+        val act: WeakReference<MainActivity>,
+        val targets: MutableList<WeakReference<ImageView>> =
+            mutableListOf()
+    ) {
+        /** ¿Alguna celda sigue mostrando este archivo? */
+        fun stillWanted(): Boolean =
+            targets.any { it.get()?.tag == key }
+    }
+
+    private val lock = Any()
+    private val queue = ThumbRequestQueue(ThumbPolicy.MAX_PENDING)
+    private val jobs = HashMap<String, Job>()
+    private val failures = HashMap<String, Long>()
+    private var running = 0
+
+    fun request(
+        act: MainActivity, item: Item, targetPx: Int,
+        key: String, target: ImageView
+    ) {
+        synchronized(lock) {
+            if (ThumbPolicy.failureStillFresh(
+                    failures[key], System.currentTimeMillis()
+                )
+            ) return
+            val existing = jobs[key]
+            if (existing != null) {
+                // Misma miniatura ya en espera o decodificando:
+                // esta celda se apunta al mismo trabajo.
+                if (existing.targets.none { it.get() === target }) {
+                    existing.targets.add(WeakReference(target))
+                }
+                return
+            }
+            val job = Job(key, item, targetPx, WeakReference(act))
+            job.targets.add(WeakReference(target))
+            jobs[key] = job
+            // Al pasar el tope salen los pedidos más viejos
+            // (fuera de pantalla); se olvidan del todo.
+            for (dropped in queue.offer(key)) jobs.remove(dropped)
+            dispatchLocked()
+        }
+    }
+
+    /** Entrega trabajos al pool mientras haya hueco. Con [lock]. */
+    private fun dispatchLocked() {
+        while (running < ThumbPolicy.MAX_RUNNING) {
+            val key = queue.poll() ?: return
+            val job = jobs[key]
+            if (job == null) continue
+            val act = job.act.get()
+            if (act == null || !job.stillWanted()) {
+                // Pantalla cerrada o celda reciclada a otro
+                // archivo: no se gasta una decodificación.
+                jobs.remove(key)
+                continue
+            }
+            running++
+            try {
+                act.thumbPool.execute { run(job) }
+            } catch (e: Throwable) {
+                running--
+                jobs.remove(key)
+            }
+        }
+    }
+
+    private fun run(job: Job) {
+        val act = job.act.get()
+        // Segunda comprobación ya en el hilo de trabajo: la
+        // celda pudo reciclarse entre el despacho y ahora.
+        val bmp = if (act == null || !job.stillWanted()) null
+        else try {
+            act.decodeThumb(job.item, job.targetPx)
         } catch (e: Throwable) {
             null
         }
-        if (bmp != null) {
-            thumbCache.put(cacheKey, bmp)
-            runOnUiThread {
-                if (target.tag == cacheKey) {
-                    target.setImageBitmap(bmp)
-                    target.visibility = View.VISIBLE
+        val wanted = job.stillWanted()
+        synchronized(lock) {
+            running--
+            jobs.remove(job.key)
+            if (bmp == null && wanted) {
+                // Fallo de verdad (no un salto por reciclada):
+                // no reintentar en cada celda durante un rato.
+                if (failures.size > 1024) failures.clear()
+                failures[job.key] = System.currentTimeMillis()
+            }
+            dispatchLocked()
+        }
+        if (bmp != null && act != null) {
+            act.thumbCache.put(job.key, bmp)
+            val targets = job.targets.mapNotNull { it.get() }
+            act.runOnUiThread {
+                for (target in targets) {
+                    if (target.tag == job.key) {
+                        target.setImageBitmap(bmp)
+                        target.visibility = View.VISIBLE
+                    }
                 }
             }
         }
@@ -1532,14 +1948,22 @@ private fun MainActivity.decodeThumb(item: Item, targetPx: Int): Bitmap? {
                 val bounds = BitmapFactory.Options()
                     .apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(item.path, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= targetPx &&
-                    bounds.outHeight / (sample * 2) >= targetPx
-                ) sample *= 2
-                BitmapFactory.decodeFile(
-                    item.path,
-                    BitmapFactory.Options().apply { inSampleSize = sample }
-                )
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    null
+                } else {
+                    // Muestreo con presupuesto de píxeles
+                    // (v1.1.1): una panorámica extrema ya no
+                    // decodifica un bitmap de decenas de MB
+                    // que tapaba la cola y expulsaba la caché.
+                    val sample = ThumbPolicy.sampleSize(
+                        bounds.outWidth, bounds.outHeight, targetPx
+                    )
+                    BitmapFactory.decodeFile(
+                        item.path,
+                        BitmapFactory.Options()
+                            .apply { inSampleSize = sample }
+                    )
+                }
             }
         }
     }

@@ -96,7 +96,7 @@ object Catalog {
 
     /** Miniaturas que genera Android (v0.1.11): fuera de
      *  categorías, Recientes y Archivos grandes, en conteos y
-     *  listas. La navegación por carpetas no filtra: si el usuario
+     *  listas. La navegación por carpetas no filtra: si Kevin
      *  entra a mano a una carpeta .thumbnails, la ve normal. */
     fun isThumbnail(item: Item): Boolean = item.path.contains("/.thumbnails/")
 
@@ -287,14 +287,14 @@ object Catalog {
 
     /** Una pestaña por carpeta con contenido de la categoría,
      *  ordenadas por cantidad y luego por recencia. Solo nombre de
-     *  carpeta (el usuario pidió sin rutas en listas); si dos carpetas
+     *  carpeta (Kevin pidió sin rutas en listas); si dos carpetas
      *  se llaman igual, un sufijo corto con la carpeta padre las
      *  distingue sin mostrar la ruta completa. */
     fun folderTabs(all: List<Item>, rootPath: String): List<FolderTab> {
         val grouped = all.filter { !it.isDir }.groupBy { it.parentPath }
         fun baseLabel(parent: String): String =
-            if (parent == rootPath || parent.isEmpty()) "Interno"
-            else File(parent).name.ifEmpty { "Interno" }
+            if (parent == rootPath || parent.isEmpty()) L.t("Interno")
+            else File(parent).name.ifEmpty { L.t("Interno") }
         val baseCounts = grouped.keys.groupingBy { baseLabel(it) }.eachCount()
         val used = mutableSetOf<String>()
         return grouped.map { (parent, files) ->
@@ -302,7 +302,7 @@ object Catalog {
             var label = base
             if ((baseCounts[base] ?: 0) > 1) {
                 val grand = File(parent).parentFile?.name
-                    ?.takeIf { it.isNotEmpty() && it != "0" } ?: "Interno"
+                    ?.takeIf { it.isNotEmpty() && it != "0" } ?: L.t("Interno")
                 label = "$base · $grand"
             }
             if (!used.add(label)) {
@@ -342,7 +342,7 @@ object Catalog {
         val coverAll = latestOf(all)
         result.add(
             Album(
-                allKey, if (title == "Videos") "Todos" else "Todas", all.size,
+                allKey, if (title == "Videos") L.t("Todos") else L.t("Todas"), all.size,
                 coverAll, coverAll.modifiedMs
             )
         )
@@ -351,7 +351,7 @@ object Catalog {
             val cover = latestOf(favItems)
             result.add(
                 Album(
-                    favKey, "Favoritos", favItems.size,
+                    favKey, L.t("Favoritos"), favItems.size,
                     cover, cover.modifiedMs
                 )
             )

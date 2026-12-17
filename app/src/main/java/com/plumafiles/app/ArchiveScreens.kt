@@ -2,7 +2,9 @@ package com.plumafiles.app
 
 import android.app.AlertDialog
 import android.graphics.Color
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -12,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import uniffi.pluma_core.ProgressCallback
 import uniffi.pluma_core.createZip
+import uniffi.pluma_core.createZipPassword
 import uniffi.pluma_core.extractArchive
 import uniffi.pluma_core.listArchive
 import java.io.File
@@ -61,8 +64,8 @@ internal fun MainActivity.archiveBody(screen: Screen): View {
             layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
                 .apply { this.marginEnd = marginEnd }
         }
-    actions.addView(extractButton("Extraer aquí", newFolder = false, marginEnd = dp(8)))
-    actions.addView(extractButton("En carpeta nueva", newFolder = true, marginEnd = 0))
+    actions.addView(extractButton(L.t("Extraer aquí"), newFolder = false, marginEnd = dp(8)))
+    actions.addView(extractButton(L.t("En carpeta nueva"), newFolder = true, marginEnd = 0))
     col.addView(actions)
     col.addView(listBody(screen), weight1())
     return col
@@ -82,7 +85,7 @@ private fun MainActivity.progressCallback(verb: String) = object : ProgressCallb
     override fun onProgress(done: UInt, total: UInt, name: String) {
         runOnUiThread {
             progressText?.text = if (RustSafe.int(total) > 0)
-                "$verb ${RustSafe.int(done)} de ${RustSafe.int(total)}" +
+                L.t("{0} {1} de {2}", verb, RustSafe.int(done), RustSafe.int(total)) +
                     if (name.isNotEmpty()) "\n$name" else ""
             else "$verb…"
         }
@@ -106,7 +109,7 @@ internal fun MainActivity.openArchive(item: Item) {
             wrong = true
         } catch (e: Throwable) {
             error = (e as? uniffi.pluma_core.PlumaException.Io)?.detail
-                ?: "No se pudo abrir «${item.name}»"
+                ?: L.t("No se pudo abrir «{0}»", item.name)
         }
         runOnUiThread {
             when {
@@ -138,7 +141,7 @@ private fun MainActivity.verifyAndOpenArchive(item: Item, password: String) {
             wrong = true
         } catch (e: Throwable) {
             error = (e as? uniffi.pluma_core.PlumaException.Io)?.detail
-                ?: "No se pudo abrir «${item.name}»"
+                ?: L.t("No se pudo abrir «{0}»", item.name)
         }
         runOnUiThread {
             when {
@@ -163,21 +166,21 @@ private fun MainActivity.promptPassword(item: Item, wrong: Boolean, onOk: (Strin
     }
     if (wrong) {
         layout.addView(TextView(this).apply {
-            text = "Contraseña incorrecta, inténtalo de nuevo"
+            text = L.t("Contraseña incorrecta, inténtalo de nuevo")
             setTextColor(Color.rgb(220, 38, 38))
             textSize = 14.5f
             setPadding(0, 0, 0, dp(8))
         })
     }
     val input = EditText(this).apply {
-        hint = "Contraseña"
+        hint = L.t("Contraseña")
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_VARIATION_PASSWORD
     }
     layout.addView(input)
     layout.addView(CheckBox(this).apply {
-        text = "Mostrar contraseña"
+        text = L.t("Mostrar contraseña")
         setOnCheckedChangeListener { _, checked ->
             val pos = input.selectionEnd
             input.inputType = InputType.TYPE_CLASS_TEXT or
@@ -187,11 +190,11 @@ private fun MainActivity.promptPassword(item: Item, wrong: Boolean, onOk: (Strin
         }
     })
     AlertDialog.Builder(this)
-        .setTitle("«${item.name}» tiene contraseña")
-        .setMessage("Escribe la contraseña para abrirlo. Solo se usa en esta sesión, no se guarda.")
+        .setTitle(L.t("«{0}» tiene contraseña", item.name))
+        .setMessage(L.t("Escribe la contraseña para abrirlo. Solo se usa en esta sesión, no se guarda."))
         .setView(layout)
-        .setNegativeButton("Cancelar", null)
-        .setPositiveButton("Abrir") { _, _ ->
+        .setNegativeButton(L.t("Cancelar"), null)
+        .setPositiveButton(L.t("Abrir")) { _, _ ->
             val pw = input.text.toString()
             if (pw.isNotEmpty()) onOk(pw)
         }
@@ -212,14 +215,14 @@ internal fun MainActivity.extractArchiveUi(item: Item, newFolder: Boolean) {
     // con contraseña): attempt va como lambda tardía.
     lateinit var attempt: (String?) -> Unit
     fun extractChecked(password: String?) {
-        val dialog = progressDialog("Extrayendo «${item.name}»…")
+        val dialog = progressDialog(L.t("Extrayendo «{0}»…", item.name))
         bg.execute {
             var result: uniffi.pluma_core.OpResult? = null
             var askPassword: Boolean? = null // false=falta, true=incorrecta
             var error: String? = null
             try {
                 result = extractArchive(
-                    item.path, dest, password, progressCallback("Extrayendo")
+                    item.path, dest, password, progressCallback(L.t("Extrayendo"))
                 )
             } catch (e: uniffi.pluma_core.PlumaException.PasswordRequired) {
                 askPassword = false
@@ -227,7 +230,7 @@ internal fun MainActivity.extractArchiveUi(item: Item, newFolder: Boolean) {
                 askPassword = true
             } catch (e: Throwable) {
                 error = (e as? uniffi.pluma_core.PlumaException.Io)?.detail
-                    ?: "No se pudo extraer «${item.name}»"
+                    ?: L.t("No se pudo extraer «{0}»", item.name)
             }
             runOnUiThread {
                 dialog.dismiss()
@@ -251,10 +254,10 @@ internal fun MainActivity.extractArchiveUi(item: Item, newFolder: Boolean) {
                         }
                         render()
                         if (RustSafe.int(res.failed) == 0) {
-                            toast("Extraído en ${File(dest).name} (${RustSafe.count(res.succeeded)} elemento(s))")
+                            toast(L.t("Extraído en {0} ({1} elemento(s))", File(dest).name, RustSafe.count(res.succeeded)))
                         } else {
                             showErrors(
-                                "Extraídos ${RustSafe.count(res.succeeded)}, con error ${RustSafe.count(res.failed)}",
+                                L.t("Extraídos {0}, con error {1}", RustSafe.count(res.succeeded), RustSafe.count(res.failed)),
                                 res.errors
                             )
                         }
@@ -270,7 +273,7 @@ internal fun MainActivity.extractArchiveUi(item: Item, newFolder: Boolean) {
         // contraseña, nombres cifrados), no se bloquea: el
         // flujo de contraseña de abajo manda y al reintentar
         // con contraseña ya se comprueba.
-        val checking = progressDialog("Calculando tamaño…")
+        val checking = progressDialog(L.t("Calculando tamaño…"))
         bg.execute {
             val needed = try {
                 listArchive(item.path, password).entries
@@ -285,7 +288,7 @@ internal fun MainActivity.extractArchiveUi(item: Item, newFolder: Boolean) {
                 if (needed != null && free != null &&
                     !SpaceRules.fits(needed, free)
                 ) {
-                    showNotEnoughSpace("extraer", needed, free)
+                    showNotEnoughSpace(L.t("extraer"), needed, free)
                 } else {
                     extractChecked(password)
                 }
@@ -310,8 +313,8 @@ internal fun MainActivity.showCompressDialog(
 ) {
     val suggested = if (selected.size == 1)
         selected[0].name.substringBeforeLast('.').ifEmpty { selected[0].name }
-    else "Archivo"
-    // Hoja promo v1.0.2 (maqueta aprobada por el autor): icono
+    else L.t("Archivo")
+    // Hoja promo v1.0.2 (maqueta aprobada por Kevin): icono
     // ZIP, campo de nombre redondeado, destino como fila con
     // carpeta y Cambiar, Cancelar discreto y Comprimir
     // degradado. Misma lógica de siempre.
@@ -344,15 +347,15 @@ internal fun MainActivity.showCompressDialog(
         }
     }
     headerTexts.addView(TextView(this).apply {
-        text = "Comprimir en ZIP"
+        text = L.t("Comprimir en ZIP")
         textSize = 19f
         typeface = android.graphics.Typeface.DEFAULT_BOLD
         setTextColor(ppal.text)
     })
     headerTexts.addView(TextView(this).apply {
-        text = "Se creará con ${selected.size} elemento(s). " +
-            "Si ya existe un ZIP con ese nombre, se guarda " +
-            "como «nombre (1).zip»."
+        text = L.t("Se creará con {0} elemento(s). ", selected.size) +
+            L.t("Si ya existe un ZIP con ese nombre, se guarda ") +
+            L.t("como «nombre (1).zip».")
         textSize = 13.5f
         setTextColor(ppal.muted)
         setPadding(0, dp(3), 0, 0)
@@ -367,8 +370,8 @@ internal fun MainActivity.showCompressDialog(
         textSize = 16f
         setTextColor(ppal.text)
         setHintTextColor(ppal.muted)
-        hint = "Nombre del ZIP"
-        contentDescription = "Nombre del archivo ZIP"
+        hint = L.t("Nombre del ZIP")
+        contentDescription = L.t("Nombre del archivo ZIP")
         background = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
             setColor(Color.argb(if (ppal.dark) 30 else 18,
@@ -386,7 +389,7 @@ internal fun MainActivity.showCompressDialog(
     sheet.addView(input)
 
     val destLabel = destDir.removePrefix(rootPath)
-        .ifEmpty { "Almacenamiento interno" }
+        .ifEmpty { L.t("Almacenamiento interno") }
     val destRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -410,7 +413,7 @@ internal fun MainActivity.showCompressDialog(
         }
     }
     destTexts.addView(TextView(this).apply {
-        text = "Guardar en"
+        text = L.t("Guardar en")
         textSize = 12.5f
         setTextColor(ppal.muted)
     })
@@ -423,14 +426,14 @@ internal fun MainActivity.showCompressDialog(
     })
     destRow.addView(destTexts)
     destRow.addView(TextView(this).apply {
-        text = "Cambiar"
+        text = L.t("Cambiar")
         textSize = 15f
         typeface = android.graphics.Typeface.DEFAULT_BOLD
         setTextColor(ppal.accent)
         setPadding(dp(12), dp(12), dp(4), dp(12))
         isClickable = true
         isFocusable = true
-        contentDescription = "Cambiar carpeta de destino"
+        contentDescription = L.t("Cambiar carpeta de destino")
         setOnClickListener {
             val name = input.text.toString().trim()
                 .ifEmpty { "$suggested.zip" }
@@ -442,6 +445,87 @@ internal fun MainActivity.showCompressDialog(
     })
     sheet.addView(destRow)
 
+    // Contraseña opcional (v1.0.6): con contraseña el ZIP va
+    // cifrado AES-256 (createZipPassword); sin ella, como
+    // siempre. Se pide dos veces para que un dedazo no deje
+    // el ZIP imposible de abrir, con mostrar/ocultar. Nunca
+    // se guarda: vive solo en esta hoja y en la llamada al
+    // motor; si Kevin cambia la carpeta destino, se vuelve
+    // a escribir.
+    fun passwordField(hintText: String, description: String) =
+        EditText(this).apply {
+            hint = hintText
+            contentDescription = description
+            setSingleLine(true)
+            textSize = 16f
+            setTextColor(ppal.text)
+            setHintTextColor(ppal.muted)
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            background = android.graphics.drawable.GradientDrawable()
+                .apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.argb(
+                        if (ppal.dark) 30 else 18,
+                        Color.red(ppal.accent), Color.green(ppal.accent),
+                        Color.blue(ppal.accent)
+                    ))
+                    setStroke(dp(1).coerceAtLeast(1), ppal.panelStroke)
+                }
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+    val passwordInput = passwordField(
+        L.t("Contraseña (opcional)"), L.t("Contraseña opcional del ZIP")
+    )
+    sheet.addView(passwordInput)
+    val passwordRepeat = passwordField(
+        L.t("Repite la contraseña"), L.t("Repite la contraseña del ZIP")
+    ).apply { visibility = View.GONE }
+    sheet.addView(passwordRepeat)
+    // El campo de repetir solo aparece si hay contraseña:
+    // la hoja no crece para quien comprime sin ella.
+    passwordInput.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(
+            s: CharSequence?, a: Int, b: Int, c: Int
+        ) {}
+        override fun onTextChanged(
+            s: CharSequence?, a: Int, b: Int, c: Int
+        ) {}
+        override fun afterTextChanged(s: Editable?) {
+            passwordRepeat.visibility =
+                if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
+        }
+    })
+    sheet.addView(CheckBox(this).apply {
+        text = L.t("Mostrar contraseña")
+        textSize = 14.5f
+        setTextColor(ppal.text)
+        setPadding(dp(4), dp(6), dp(4), 0)
+        setOnCheckedChangeListener { _, checked ->
+            val type = InputType.TYPE_CLASS_TEXT or
+                if (checked)
+                    InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                else InputType.TYPE_TEXT_VARIATION_PASSWORD
+            listOf(passwordInput, passwordRepeat).forEach { field ->
+                val pos = field.selectionEnd
+                field.inputType = type
+                field.setSelection(pos.coerceAtLeast(0))
+            }
+        }
+    })
+    sheet.addView(TextView(this).apply {
+        text = L.t("Con contraseña, el ZIP se cifra (AES-256) y solo ") +
+            L.t("se abre con ella. No se guarda en ningún sitio: ") +
+            L.t("si la pierdes, no se podrá abrir.")
+        textSize = 12.5f
+        setTextColor(ppal.muted)
+        setPadding(dp(4), dp(4), dp(4), 0)
+    })
+
     val buttons = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -452,18 +536,18 @@ internal fun MainActivity.showCompressDialog(
         }
     }
     buttons.addView(TextView(this).apply {
-        text = "Cancelar"
+        text = L.t("Cancelar")
         textSize = 16f
         setTextColor(ppal.muted)
         gravity = Gravity.CENTER
         setPadding(dp(20), dp(14), dp(20), dp(14))
         isClickable = true
         isFocusable = true
-        contentDescription = "Cancelar"
+        contentDescription = L.t("Cancelar")
         setOnClickListener { dialog.dismiss() }
     })
     buttons.addView(TextView(this).apply {
-        text = "Comprimir"
+        text = L.t("Comprimir")
         textSize = 16.5f
         typeface = android.graphics.Typeface.DEFAULT_BOLD
         setTextColor(ppal.onAccent)
@@ -472,7 +556,7 @@ internal fun MainActivity.showCompressDialog(
         setPadding(dp(20), dp(15), dp(20), dp(15))
         isClickable = true
         isFocusable = true
-        contentDescription = "Comprimir en ZIP"
+        contentDescription = L.t("Comprimir en ZIP")
         layoutParams = LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             leftMargin = dp(12)
@@ -480,11 +564,22 @@ internal fun MainActivity.showCompressDialog(
         setOnClickListener {
             val name = input.text.toString().trim()
             if (name.isEmpty()) return@setOnClickListener
+            val password = passwordInput.text.toString()
+            val repeat = passwordRepeat.text.toString()
+            if (password.isEmpty() && repeat.isNotEmpty()) {
+                toast(L.t("Escribe la contraseña o deja ambos campos vacíos"))
+                return@setOnClickListener
+            }
+            if (password.isNotEmpty() && password != repeat) {
+                toast(L.t("Las contraseñas no coinciden"))
+                return@setOnClickListener
+            }
+            fun proceed() {
             dialog.dismiss()
             // Espacio libre antes de comprimir (v0.3.34):
             // estimación por arriba; si no cabe ni así, aviso
             // con opción de intentar (el ZIP suele encoger).
-            val checking = progressDialog("Calculando tamaño…")
+            val checking = progressDialog(L.t("Calculando tamaño…"))
             bg.execute {
                 val free = freeBytesAt(destDir)
                 val estimate = if (free != null) SpaceRules.compressEstimate(
@@ -497,13 +592,36 @@ internal fun MainActivity.showCompressDialog(
                         !SpaceRules.fits(estimate, free)
                     ) {
                         showNotEnoughSpace(
-                            "comprimir", estimate, free,
+                            L.t("comprimir"), estimate, free,
                             estimate = true
-                        ) { compressChecked(selected, destDir, name) }
+                        ) {
+                            compressChecked(
+                                selected, destDir, name,
+                                password.ifEmpty { null }
+                            )
+                        }
                     } else {
-                        compressChecked(selected, destDir, name)
+                        compressChecked(
+                            selected, destDir, name,
+                            password.ifEmpty { null }
+                        )
                     }
                 }
+            }
+            }
+            if (password.isNotEmpty() && password.length < 4) {
+                AlertDialog.Builder(this@showCompressDialog)
+                    .setTitle(L.t("Contraseña muy corta"))
+                    .setMessage(
+                        L.t("Con menos de 4 caracteres el ZIP se abre ") +
+                            L.t("fácil probando combinaciones. ") +
+                            L.t("¿Usarla de todos modos?")
+                    )
+                    .setNegativeButton(L.t("Cambiarla"), null)
+                    .setPositiveButton(L.t("Usar esta")) { _, _ -> proceed() }
+                    .show()
+            } else {
+                proceed()
             }
         }
     })
@@ -512,19 +630,23 @@ internal fun MainActivity.showCompressDialog(
 }
 
 private fun MainActivity.compressChecked(
-    selected: List<Item>, destDir: String, name: String
+    selected: List<Item>, destDir: String, name: String,
+    password: String? = null
 ) {
-    val progress = progressDialog("Comprimiendo…")
+    val progress = progressDialog(L.t("Comprimiendo…"))
     bg.execute {
         var created: String? = null
         val error = try {
-            created = createZip(
+            created = if (password.isNullOrEmpty()) createZip(
                 selected.map { it.path }, destDir, name,
-                progressCallback("Comprimiendo")
+                progressCallback(L.t("Comprimiendo"))
+            ) else createZipPassword(
+                selected.map { it.path }, destDir, name, password,
+                progressCallback(L.t("Comprimiendo"))
             ); null
         } catch (e: Throwable) {
             (e as? uniffi.pluma_core.PlumaException.Io)?.detail
-                ?: e.message ?: "No se pudo comprimir"
+                ?: e.message ?: L.t("No se pudo comprimir")
         }
         runOnUiThread {
             progress.dismiss()
@@ -533,8 +655,10 @@ private fun MainActivity.compressChecked(
             render()
             val path = created
             toast(error ?: if (path != null)
-                "ZIP creado: ${File(path).parentFile?.name ?: ""}/${File(path).name}"
-            else "ZIP creado")
+                L.t("ZIP creado") +
+                    if (password.isNullOrEmpty()) "" else L.t(" con contraseña") +
+                    ": ${File(path).parentFile?.name ?: ""}/${File(path).name}"
+            else L.t("ZIP creado"))
         }
     }
 }
@@ -543,11 +667,11 @@ internal fun MainActivity.showArchiveEntryDetails(item: Item) {
     AlertDialog.Builder(this)
         .setTitle(item.name)
         .setMessage(
-            "Dentro del comprimido: /${item.path}\n" +
-                "Tamaño: ${humanSize(item.sizeBytes)}" +
-                if (item.isDir) "\nEs una carpeta del comprimido." else
-                    "\nPara usarlo, extráelo con los botones de arriba."
+            L.t("Dentro del comprimido: /{0}\n", item.path) +
+                L.t("Tamaño: {0}", humanSize(item.sizeBytes)) +
+                if (item.isDir) L.t("\nEs una carpeta del comprimido.") else
+                    L.t("\nPara usarlo, extráelo con los botones de arriba.")
         )
-        .setPositiveButton("Entendido", null)
+        .setPositiveButton(L.t("Entendido"), null)
         .show()
 }

@@ -233,12 +233,15 @@ pub(crate) fn decode_entities(text: &str) -> String {
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
-            _ => ent
-                .strip_prefix("#x")
-                .or_else(|| ent.strip_prefix("#X"))
-                .and_then(|h| u32::from_str_radix(h, 16).ok())
-                .or_else(|| ent.strip_prefix('#').and_then(|d| d.parse::<u32>().ok()))
-                .and_then(char::from_u32),
+            // Entidades HTML frecuentes en XHTML de EPUB (en XML
+            // puro no existen, pero los libros reales las traen).
+            _ => named_html_entity(ent).or_else(|| {
+                ent.strip_prefix("#x")
+                    .or_else(|| ent.strip_prefix("#X"))
+                    .and_then(|h| u32::from_str_radix(h, 16).ok())
+                    .or_else(|| ent.strip_prefix('#').and_then(|d| d.parse::<u32>().ok()))
+                    .and_then(char::from_u32)
+            }),
         };
         match decoded {
             Some(c) => out.push(c),
@@ -248,6 +251,70 @@ pub(crate) fn decode_entities(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Entidad HTML con nombre (sin `&` ni `;`), o None si no se conoce.
+fn named_html_entity(ent: &str) -> Option<char> {
+    // Latin-1 (U+00A0..=U+00FF) en orden: &nbsp; &iexcl; … &yuml;.
+    const LATIN1: &[&str] = &[
+        "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy",
+        "ordf", "laquo", "not", "shy", "reg", "macr", "deg", "plusmn", "sup2", "sup3", "acute",
+        "micro", "para", "middot", "cedil", "sup1", "ordm", "raquo", "frac14", "frac12",
+        "frac34", "iquest", "Agrave", "Aacute", "Acirc", "Atilde", "Auml", "Aring", "AElig",
+        "Ccedil", "Egrave", "Eacute", "Ecirc", "Euml", "Igrave", "Iacute", "Icirc", "Iuml",
+        "ETH", "Ntilde", "Ograve", "Oacute", "Ocirc", "Otilde", "Ouml", "times", "Oslash",
+        "Ugrave", "Uacute", "Ucirc", "Uuml", "Yacute", "THORN", "szlig", "agrave", "aacute",
+        "acirc", "atilde", "auml", "aring", "aelig", "ccedil", "egrave", "eacute", "ecirc",
+        "euml", "igrave", "iacute", "icirc", "iuml", "eth", "ntilde", "ograve", "oacute",
+        "ocirc", "otilde", "ouml", "divide", "oslash", "ugrave", "uacute", "ucirc", "uuml",
+        "yacute", "thorn", "yuml",
+    ];
+    if let Some(i) = LATIN1.iter().position(|n| *n == ent) {
+        return char::from_u32(0xA0 + i as u32);
+    }
+    let code = match ent {
+        "OElig" => 0x152,
+        "oelig" => 0x153,
+        "Scaron" => 0x160,
+        "scaron" => 0x161,
+        "Yuml" => 0x178,
+        "fnof" => 0x192,
+        "circ" => 0x2C6,
+        "tilde" => 0x2DC,
+        "ensp" => 0x2002,
+        "emsp" => 0x2003,
+        "thinsp" => 0x2009,
+        "zwnj" => 0x200C,
+        "zwj" => 0x200D,
+        "lrm" => 0x200E,
+        "rlm" => 0x200F,
+        "ndash" => 0x2013,
+        "mdash" => 0x2014,
+        "lsquo" => 0x2018,
+        "rsquo" => 0x2019,
+        "sbquo" => 0x201A,
+        "ldquo" => 0x201C,
+        "rdquo" => 0x201D,
+        "bdquo" => 0x201E,
+        "dagger" => 0x2020,
+        "Dagger" => 0x2021,
+        "bull" => 0x2022,
+        "hellip" => 0x2026,
+        "permil" => 0x2030,
+        "prime" => 0x2032,
+        "Prime" => 0x2033,
+        "lsaquo" => 0x2039,
+        "rsaquo" => 0x203A,
+        "euro" => 0x20AC,
+        "trade" => 0x2122,
+        "minus" => 0x2212,
+        "infin" => 0x221E,
+        "ne" => 0x2260,
+        "le" => 0x2264,
+        "ge" => 0x2265,
+        _ => return None,
+    };
+    char::from_u32(code)
 }
 
 impl Iterator for Xml<'_> {

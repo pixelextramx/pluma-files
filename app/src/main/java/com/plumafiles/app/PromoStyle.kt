@@ -30,7 +30,7 @@ import android.widget.TextView
 
 /**
  * Piel «promo» (v0.3.6): el estilo de las imágenes
- * promocionales que le gustaron al autor — azul marino oscuro,
+ * promocionales que le gustaron a Kevin — azul marino oscuro,
  * acentos turquesa/cian, controles grandes y redondeados —
  * traído a los reproductores y al editor con dibujos de código
  * Android (degradados y esquinas), sin librerías ni imágenes.
@@ -105,7 +105,7 @@ fun promoDarkPalette(): PromoPalette = PromoPalette(
 /**
  * Controlador de barras solo si la ventana ya tiene decoración.
  *
- * En el Motorola del autor, pedir `window.insetsController`
+ * En el Motorola de Kevin, pedir `window.insetsController`
  * antes de `setContentView` no devuelve null: PhoneWindow
  * intenta usar una DecorView todavía inexistente y lanza
  * NullPointerException (diagnóstico v0.3.10, MusicActivity).
@@ -118,7 +118,7 @@ fun Activity.safeInsetsController(): WindowInsetsController? =
         if (window.peekDecorView() == null) null
         else window.insetsController
     } catch (e: Throwable) {
-        recordPlumaDiagnostic(this, "barras del sistema", e)
+        recordPlumaDiagnostic(this, L.t("barras del sistema"), e)
         null
     }
 
@@ -147,7 +147,7 @@ fun Activity.applySystemBarsAppearanceSafely(
     val decor = try {
         window.peekDecorView()
     } catch (e: Throwable) {
-        recordPlumaDiagnostic(this, "barras del sistema", e)
+        recordPlumaDiagnostic(this, L.t("barras del sistema"), e)
         null
     } ?: return
     decor.post {
@@ -157,7 +157,7 @@ fun Activity.applySystemBarsAppearanceSafely(
                 mask
             )
         } catch (e: Throwable) {
-            recordPlumaDiagnostic(this, "barras del sistema", e)
+            recordPlumaDiagnostic(this, L.t("barras del sistema"), e)
         }
     }
 }
@@ -254,7 +254,7 @@ fun promoSeekBar(bar: SeekBar, pal: PromoPalette) {
     // sin márgenes negativos. En v0.3.11 las pantallas
     // compensaban el respiro sacando la barra 12 dp hacia el
     // padding del contenedor y el padre la recortaba justo en
-    // el inicio de la pista: en la captura del autor el pulgar
+    // el inicio de la pista: en la captura de Kevin el pulgar
     // en 0:00 seguía cortado a la mitad. Ahora la barra vive
     // entera dentro de su contenedor, alineada con título y
     // tiempos, y el padding interno (radio + anillo + 1 dp)
@@ -270,7 +270,7 @@ fun promoSeekBar(bar: SeekBar, pal: PromoPalette) {
     try {
         promoSeekBarLayers(bar, pal)
     } catch (e: Throwable) {
-        recordPlumaDiagnostic(bar.context, "progreso del reproductor", e)
+        recordPlumaDiagnostic(bar.context, L.t("progreso del reproductor"), e)
         try {
             bar.progressDrawable = null
             bar.thumb = null
@@ -401,7 +401,7 @@ enum class PromoIcon {
     INFO, TRASH, CROP, PEN, BLUR, PIXEL, UNDO, REDO,
     // Lírica y cola del reproductor de música (v0.3.12).
     LYRICS, LIST,
-    // Sin emoticones en acciones (v0.3.16, pedido del autor):
+    // Sin emoticones en acciones (v0.3.16, pedido de Kevin):
     // todo icono de la app se dibuja aquí o es texto claro.
     SEARCH, FOLDER, FILM, DOC, DOWNLOAD, PACKAGE, CLOCK, EXPAND,
     COPY, MAP, PHONE, SUN, MOON, GRID, SORT, PLUS, REFRESH,
@@ -412,12 +412,14 @@ enum class PromoIcon {
     // Ecualizador (v0.3.26).
     EQUALIZER,
     // Salida de audio (v0.3.40).
-    BLUETOOTH, SPEAKER
+    BLUETOOTH, SPEAKER,
+    // Etiquetas de colores (v1.0.6).
+    TAG
 }
 
 /**
  * Icono vectorial propio, sin emoticones: en el Motorola de
- * el autor los símbolos de transporte se pintaban en cuadrito
+ * Kevin los símbolos de transporte se pintaban en cuadrito
  * gris. Se dibuja
  * en una rejilla de 24 unidades y escala al tamaño de la vista.
  */
@@ -911,7 +913,7 @@ class PromoIconView(
             }
             PromoIcon.EQUALIZER -> {
                 // Tres deslizadores verticales con su perilla,
-                // como el botón que marcó el autor (v0.3.26).
+                // como el botón que marcó Kevin (v0.3.26).
                 val xs = floatArrayOf(6f, 12f, 18f)
                 val knobY = floatArrayOf(9f, 15f, 7.5f)
                 for (i in xs.indices) {
@@ -941,6 +943,15 @@ class PromoIconView(
                 canvas.drawPath(Path().apply {
                     moveTo(5f, 9f); lineTo(12f, 16f); lineTo(19f, 9f)
                 }, stroke)
+            }
+            PromoIcon.TAG -> {
+                // Etiqueta de precio con su agujero.
+                canvas.drawPath(Path().apply {
+                    moveTo(3.5f, 3.5f); lineTo(12f, 3.5f)
+                    lineTo(20.5f, 12f); lineTo(12f, 20.5f)
+                    lineTo(3.5f, 12f); close()
+                }, stroke)
+                canvas.drawCircle(7.5f, 7.5f, 1.6f, fill)
             }
             PromoIcon.UNDO, PromoIcon.REDO -> {
                 val dir = if (icon == PromoIcon.UNDO) 1f else -1f
@@ -977,7 +988,7 @@ fun View.promoRoundedClip(radiusDp: Int) {
 
 /**
  * Menú de archivo estilo promo (v1.0.2, maqueta aprobada por
- * el autor): hoja inferior redondeada azul marino —o clara en
+ * Kevin): hoja inferior redondeada azul marino —o clara en
  * tema claro—, encabezado con miniatura, nombre y tamaño, y
  * opciones con icono dibujado turquesa en círculo suave.
  * Borrar va en rojo suave, separado al final. Sustituye al
@@ -986,51 +997,93 @@ fun View.promoRoundedClip(radiusDp: Int) {
  */
 object PlumaMenuRules {
     fun isDanger(label: String): Boolean =
-        label.startsWith("Borrar") || label.startsWith("Salir sin")
+        label.startsWith("Borrar") || label.startsWith("Salir sin") ||
+            label.startsWith("Delete") ||
+            label.startsWith("Exit without")
 
     fun iconFor(label: String): PromoIcon = when {
-        label.startsWith("Reproducir") -> PromoIcon.PLAY
+        label.startsWith("Reproducir") || label.startsWith("Play") ->
+            PromoIcon.PLAY
         label.startsWith("Ver aquí") || label.startsWith("Vista") ||
-            label.startsWith("Ver texto") -> PromoIcon.EYE
-        label.startsWith("Leer") || label.startsWith("Ir a la página") ->
-            PromoIcon.DOC
-        label.startsWith("Instalar") -> PromoIcon.PACKAGE
-        label.startsWith("Abrir con otra") -> PromoIcon.EXPAND
-        label.startsWith("Abrir") -> PromoIcon.FOLDER
-        label.startsWith("Editar") -> PromoIcon.EDIT
-        label.startsWith("Extraer") -> PromoIcon.DOWNLOAD
-        label.contains("favorito") -> PromoIcon.HEART
-        label.startsWith("Compartir") -> PromoIcon.SHARE
-        label.startsWith("Comprimir") -> PromoIcon.ARCHIVE
-        label.startsWith("Copiar") -> PromoIcon.COPY
-        label.startsWith("Mover") -> PromoIcon.FOLDER
-        label.startsWith("Renombrar") -> PromoIcon.EDIT
-        label.startsWith("Detalles") || label.startsWith("Información") ->
-            PromoIcon.INFO
-        label.startsWith("Restaurar") || label.startsWith("Reiniciar") ->
-            PromoIcon.REFRESH
-        label.startsWith("Borrar") -> PromoIcon.TRASH
-        label.startsWith("Poner de fondo") -> PromoIcon.WALLPAPER
-        label.startsWith("Girar") -> PromoIcon.ROTATE
-        label.startsWith("Deshacer") -> PromoIcon.UNDO
-        label.startsWith("Rehacer") -> PromoIcon.REDO
-        label.startsWith("Guardar") -> PromoIcon.CHECK
-        label.startsWith("Salir") -> PromoIcon.CLOSE
-        label.startsWith("Ajuste de línea") -> PromoIcon.LIST
-        label.contains("(actual)") || label.startsWith("Pista") ->
+            label.startsWith("Ver texto") ||
+            label.startsWith("View here") ||
+            label.startsWith("View") -> PromoIcon.EYE
+        label.startsWith("Leer") || label.startsWith("Ir a la página") ||
+            label.startsWith("Read") ||
+            label.startsWith("Go to page") -> PromoIcon.DOC
+        label.startsWith("Instalar") || label.startsWith("Install") ->
+            PromoIcon.PACKAGE
+        label.startsWith("Abrir con otra") ||
+            label.startsWith("Open with another") -> PromoIcon.EXPAND
+        label.startsWith("Abrir") || label.startsWith("Open") ->
+            PromoIcon.FOLDER
+        label.startsWith("Editar") || label.startsWith("Edit") ->
+            PromoIcon.EDIT
+        label.startsWith("Extraer") || label.startsWith("Extract") ->
+            PromoIcon.DOWNLOAD
+        label.contains("lista de reproducción") ||
+            label.contains("playlist", ignoreCase = true) ||
+            label.startsWith("Nueva lista") -> PromoIcon.LIST
+        label.contains("favorito") || label.contains("favorite") ->
+            PromoIcon.HEART
+        label.startsWith("Etiqueta") || label.startsWith("Tag") ||
+            label.endsWith(" tag") -> PromoIcon.TAG
+        label.startsWith("Capítulo") || label.startsWith("Chapter") ->
+            PromoIcon.LIST
+        label.startsWith("Compartir") || label.startsWith("Share") ->
+            PromoIcon.SHARE
+        label.startsWith("Comprimir") || label.startsWith("Compress") ->
+            PromoIcon.ARCHIVE
+        label.startsWith("Copiar") || label.startsWith("Copy") ->
+            PromoIcon.COPY
+        label.startsWith("Mover") || label.startsWith("Move") ->
+            PromoIcon.FOLDER
+        label.startsWith("Renombrar") || label.startsWith("Rename") ->
+            PromoIcon.EDIT
+        label.startsWith("Detalles") || label.startsWith("Información") ||
+            label.startsWith("Details") ||
+            label.startsWith("Information") -> PromoIcon.INFO
+        label.startsWith("Restaurar") || label.startsWith("Reiniciar") ||
+            label.startsWith("Restore") ||
+            label.startsWith("Reset") -> PromoIcon.REFRESH
+        label.startsWith("Borrar") || label.startsWith("Delete") ->
+            PromoIcon.TRASH
+        label.startsWith("Poner de fondo") ||
+            label.startsWith("Set as wallpaper") -> PromoIcon.WALLPAPER
+        label.startsWith("Girar") || label.startsWith("Rotate") ->
+            PromoIcon.ROTATE
+        label.startsWith("Deshacer") || label.startsWith("Undo") ->
+            PromoIcon.UNDO
+        label.startsWith("Rehacer") || label.startsWith("Redo") ->
+            PromoIcon.REDO
+        label.startsWith("Guardar") || label.startsWith("Save") ->
             PromoIcon.CHECK
-        label.startsWith("Sin subtítulos") -> PromoIcon.SUBTITLES
-        label.contains("respaldo", ignoreCase = true) -> PromoIcon.ARCHIVE
-        label.contains("diagnóstico", ignoreCase = true) -> PromoIcon.INFO
-        label.contains("ocultos", ignoreCase = true) -> PromoIcon.EYE
-        label.contains("tema", ignoreCase = true) -> PromoIcon.SUN
+        label.startsWith("Salir") || label.startsWith("Exit") ->
+            PromoIcon.CLOSE
+        label.startsWith("Ajuste de línea") ||
+            label.startsWith("Word wrap") -> PromoIcon.LIST
+        label.contains("(actual)") || label.contains("(current)") ||
+            label.startsWith("Pista") ||
+            label.startsWith("Track") -> PromoIcon.CHECK
+        label.startsWith("Sin subtítulos") ||
+            label.startsWith("No subtitles") -> PromoIcon.SUBTITLES
+        label.contains("respaldo", ignoreCase = true) ||
+            label.contains("backup", ignoreCase = true) ->
+            PromoIcon.ARCHIVE
+        label.contains("diagnóstico", ignoreCase = true) ||
+            label.contains("diagnostic", ignoreCase = true) ->
+            PromoIcon.INFO
+        label.contains("ocultos", ignoreCase = true) ||
+            label.contains("hidden", ignoreCase = true) -> PromoIcon.EYE
+        label.contains("tema", ignoreCase = true) ||
+            label.contains("theme", ignoreCase = true) -> PromoIcon.SUN
         else -> PromoIcon.MORE
     }
 }
 
 /**
  * Reglas del swipe-down para cerrar hojas (v1.0.3, pedido de
- * el autor): la hoja sigue el dedo; al soltar cierra si bajó lo
+ * Kevin): la hoja sigue el dedo; al soltar cierra si bajó lo
  * suficiente (un cuarto de su alto, con tope para hojas altas)
  * o si va con velocidad de sobra; si no, regresa a su sitio.
  */
@@ -1265,7 +1318,7 @@ fun Activity.showPlumaMenu(
         }
     }
     texts.addView(TextView(this).apply {
-        text = title
+        text = L.t(title)
         textSize = 17f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(pal.text)
@@ -1274,7 +1327,7 @@ fun Activity.showPlumaMenu(
     })
     if (!subtitle.isNullOrEmpty()) {
         texts.addView(TextView(this).apply {
-            text = subtitle
+            text = L.t(subtitle)
             textSize = 13.5f
             setTextColor(pal.muted)
             setPadding(0, dp(3), 0, 0)
@@ -1341,7 +1394,7 @@ fun Activity.showPlumaMenu(
         })
         row.addView(circle)
         row.addView(TextView(this).apply {
-            text = label
+            text = L.t(label)
             textSize = 16f
             setTextColor(if (isDanger) danger else pal.text)
             layoutParams = LinearLayout.LayoutParams(
@@ -1435,7 +1488,7 @@ fun Activity.showPlumaChoiceSheet(
     val pal = promoPalette(this)
     val (dialog, sheet) = plumaBottomSheet()
     sheet.addView(TextView(this).apply {
-        text = title
+        text = L.t(title)
         textSize = 19f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(pal.text)
@@ -1459,7 +1512,7 @@ fun Activity.showPlumaChoiceSheet(
             isClickable = true
             isFocusable = true
             contentDescription = a11yLabelFor(label) +
-                if (selected) ", seleccionado" else ""
+                if (selected) L.t(", seleccionado") else ""
             setOnClickListener {
                 dialog.dismiss()
                 onPick(index)
@@ -1486,7 +1539,7 @@ fun Activity.showPlumaChoiceSheet(
         })
         card.addView(circle)
         card.addView(TextView(this).apply {
-            text = label
+            text = L.t(label)
             textSize = 16f
             if (selected) typeface = Typeface.DEFAULT_BOLD
             setTextColor(pal.text)
@@ -1503,4 +1556,168 @@ fun Activity.showPlumaChoiceSheet(
         sheet.addView(card)
     }
     dialog.show()
+}
+
+/**
+ * Hoja promo para escribir un nombre (v1.1.2): sustituye
+ * al AlertDialog gris al crear/renombrar listas de
+ * reproducción, con el mismo lenguaje de «Comprimir en
+ * ZIP» — icono en caja turquesa, campo redondeado con el
+ * nombre sugerido ya seleccionado, Cancelar discreto y
+ * botón principal degradado. [errorFor] valida sin
+ * cerrar: devuelve el aviso a mostrar bajo el campo o
+ * null si el nombre vale; solo entonces corre
+ * [onConfirm] y la hoja se cierra.
+ */
+fun Activity.showPlumaNameSheet(
+    title: String,
+    subtitle: String? = null,
+    icon: PromoIcon = PromoIcon.LIST,
+    initial: String = "",
+    hint: String,
+    positiveLabel: String,
+    errorFor: (String) -> String? = { null },
+    onConfirm: (String) -> Unit
+) {
+    val pal = promoPalette(this)
+    val (dialog, sheet) = plumaBottomSheet()
+    val header = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    val iconBox = FrameLayout(this).apply {
+        layoutParams = LinearLayout.LayoutParams(promoDp(52), promoDp(52))
+        background = GradientDrawable().apply {
+            cornerRadius = promoDp(14).toFloat()
+            setColor(Color.argb(if (pal.dark) 46 else 30,
+                Color.red(pal.accent), Color.green(pal.accent),
+                Color.blue(pal.accent)))
+        }
+    }
+    iconBox.addView(PromoIconView(this, icon, pal.accent).apply {
+        layoutParams = FrameLayout.LayoutParams(
+            promoDp(28), promoDp(28)
+        ).apply { gravity = Gravity.CENTER }
+    })
+    header.addView(iconBox)
+    val headerTexts = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = promoDp(14) }
+    }
+    headerTexts.addView(TextView(this).apply {
+        text = L.t(title)
+        textSize = 19f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(pal.text)
+    })
+    if (!subtitle.isNullOrEmpty()) {
+        headerTexts.addView(TextView(this).apply {
+            text = L.t(subtitle)
+            textSize = 13.5f
+            setTextColor(pal.muted)
+            setPadding(0, promoDp(3), 0, 0)
+        })
+    }
+    header.addView(headerTexts)
+    sheet.addView(header)
+
+    val input = EditText(this).apply {
+        setText(initial)
+        setSingleLine(true)
+        textSize = 16f
+        setTextColor(pal.text)
+        setHintTextColor(pal.muted)
+        this.hint = L.t(hint)
+        contentDescription = L.t(hint)
+        imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+        background = GradientDrawable().apply {
+            cornerRadius = promoDp(14).toFloat()
+            setColor(Color.argb(if (pal.dark) 30 else 18,
+                Color.red(pal.accent), Color.green(pal.accent),
+                Color.blue(pal.accent)))
+            setStroke(promoDp(1).coerceAtLeast(1), pal.panelStroke)
+        }
+        setPadding(promoDp(16), promoDp(14), promoDp(16), promoDp(14))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = promoDp(18) }
+    }
+    sheet.addView(input)
+    val errorText = TextView(this).apply {
+        textSize = 13.5f
+        setTextColor(Color.rgb(248, 113, 113))
+        setPadding(promoDp(4), promoDp(8), promoDp(4), 0)
+        visibility = View.GONE
+    }
+    sheet.addView(errorText)
+
+    fun confirm() {
+        val name = input.text.toString().trim()
+        val error = errorFor(name)
+        if (error != null) {
+            errorText.text = error
+            errorText.visibility = View.VISIBLE
+            input.requestFocus()
+            input.selectAll()
+            return
+        }
+        dialog.dismiss()
+        onConfirm(name)
+    }
+    input.setOnEditorActionListener { _, actionId, _ ->
+        if (actionId ==
+            android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+        ) {
+            confirm()
+            true
+        } else false
+    }
+
+    val buttons = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = promoDp(20) }
+    }
+    buttons.addView(TextView(this).apply {
+        text = L.t("Cancelar")
+        textSize = 16f
+        setTextColor(pal.muted)
+        gravity = Gravity.CENTER
+        setPadding(promoDp(20), promoDp(14), promoDp(20), promoDp(14))
+        isClickable = true
+        isFocusable = true
+        contentDescription = L.t("Cancelar")
+        setOnClickListener { dialog.dismiss() }
+    })
+    buttons.addView(TextView(this).apply {
+        text = L.t(positiveLabel)
+        textSize = 16.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(pal.onAccent)
+        gravity = Gravity.CENTER
+        background = promoGradientButton(this@showPlumaNameSheet, pal)
+        setPadding(promoDp(20), promoDp(15), promoDp(20), promoDp(15))
+        isClickable = true
+        isFocusable = true
+        contentDescription = L.t(positiveLabel)
+        layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = promoDp(12) }
+        setOnClickListener { confirm() }
+    })
+    sheet.addView(buttons)
+
+    dialog.window?.setSoftInputMode(
+        android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+    )
+    dialog.show()
+    input.requestFocus()
+    input.post { input.selectAll() }
 }

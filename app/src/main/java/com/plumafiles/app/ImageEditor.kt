@@ -334,14 +334,15 @@ class ImageEditorActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PlumaDiagnostics.noteZone("Editor de imágenes")
+        L.init(this)
+        PlumaDiagnostics.noteZone(L.t("Editor de imágenes"))
         try {
             path = intent.getStringExtra("path") ?: run { finish(); return }
             name = intent.getStringExtra("name") ?: File(path).name
             buildUi()
             loadImage()
         } catch (e: Throwable) {
-            toast("No se pudo abrir el editor de imágenes")
+            toast(L.t("No se pudo abrir el editor de imágenes"))
             finish()
         }
     }
@@ -366,7 +367,7 @@ class ImageEditorActivity : Activity() {
     }
 
     private fun toast(msg: String) =
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        Toast.makeText(this, L.t(msg), Toast.LENGTH_LONG).show()
 
     // ---------- Pantalla ----------
 
@@ -407,7 +408,7 @@ class ImageEditorActivity : Activity() {
             v.setPadding(v.paddingLeft, dpEd(10) + top, v.paddingRight, v.paddingBottom)
             insets
         }
-        header.addView(iconBarButton(PromoIcon.BACK, "Volver", 27) {
+        header.addView(iconBarButton(PromoIcon.BACK, L.t("Volver"), 27) {
             confirmExit()
         })
         header.addView(LinearLayout(this).apply {
@@ -424,20 +425,20 @@ class ImageEditorActivity : Activity() {
                 ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             })
             addView(TextView(this@ImageEditorActivity).apply {
-                text = "Se guarda una copia"
+                text = L.t("Se guarda una copia")
                 textSize = 12f
                 setTextColor(pal.accent)
                 maxLines = 1
             })
         })
-        header.addView(iconBarButton(PromoIcon.UNDO, "Deshacer", 26) { undo() })
-        header.addView(iconBarButton(PromoIcon.REDO, "Rehacer", 26) { redo() })
-        header.addView(iconBarButton(PromoIcon.MORE, "Más opciones", 26) {
+        header.addView(iconBarButton(PromoIcon.UNDO, L.t("Deshacer"), 26) { undo() })
+        header.addView(iconBarButton(PromoIcon.REDO, L.t("Rehacer"), 26) { redo() })
+        header.addView(iconBarButton(PromoIcon.MORE, L.t("Más opciones"), 26) {
             showMenu()
         })
         header.addView(TextView(this).apply {
-            text = "⬇ Guardar"
-            contentDescription = "Guardar copia editada"
+            text = L.t("⬇ Guardar")
+            contentDescription = L.t("Guardar copia editada")
             isClickable = true
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
@@ -504,10 +505,10 @@ class ImageEditorActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val defs = listOf(
-            Triple(Tool.CROP, PromoIcon.CROP, "Recortar"),
-            Triple(Tool.PEN, PromoIcon.PEN, "Pluma"),
-            Triple(Tool.BLUR, PromoIcon.BLUR, "Difuminar"),
-            Triple(Tool.PIXEL, PromoIcon.PIXEL, "Pixelar")
+            Triple(Tool.CROP, PromoIcon.CROP, L.t("Recortar")),
+            Triple(Tool.PEN, PromoIcon.PEN, L.t("Pluma")),
+            Triple(Tool.BLUR, PromoIcon.BLUR, L.t("Difuminar")),
+            Triple(Tool.PIXEL, PromoIcon.PIXEL, L.t("Pixelar"))
         )
         for ((t, icon, label) in defs) {
             // Icono dibujado de 27 dp + etiqueta legible, área
@@ -585,7 +586,7 @@ class ImageEditorActivity : Activity() {
         TextView(this).apply {
             text = label
             contentDescription = a11yLabelFor(label) +
-                if (selected) ", seleccionado" else ""
+                if (selected) L.t(", seleccionado") else ""
             isClickable = true
             textSize = 15f
             if (selected) typeface = Typeface.DEFAULT_BOLD
@@ -620,7 +621,7 @@ class ImageEditorActivity : Activity() {
             }
             button.contentDescription =
                 (toolLabels[toolKey]?.text?.toString() ?: "") +
-                    if (active) ", seleccionado" else ""
+                    if (active) L.t(", seleccionado") else ""
         }
         if (t == Tool.CROP) canvasView.resetCrop(canvasView.cropRatio)
         rebuildOptions()
@@ -631,7 +632,7 @@ class ImageEditorActivity : Activity() {
         when (tool) {
             Tool.CROP -> {
                 val ratios = listOf<Pair<String, Float?>>(
-                    "Libre" to null, "1:1" to 1f,
+                    L.t("Libre") to null, "1:1" to 1f,
                     "4:3" to 4f / 3f, "16:9" to 16f / 9f
                 )
                 for ((label, ratio) in ratios) {
@@ -642,20 +643,20 @@ class ImageEditorActivity : Activity() {
                         }
                     )
                 }
-                optionsRow.addView(chip("Aplicar recorte", true) { applyCrop() })
-                optionsRow.addView(chip("Cancelar", false) { selectTool(Tool.PEN) })
+                optionsRow.addView(chip(L.t("Aplicar recorte"), true) { applyCrop() })
+                optionsRow.addView(chip(L.t("Cancelar"), false) { selectTool(Tool.PEN) })
             }
             Tool.PEN -> {
                 val colors = listOf(
-                    Color.RED to "rojo",
-                    Color.rgb(255, 140, 0) to "naranja",
-                    Color.YELLOW to "amarillo",
-                    Color.GREEN to "verde",
-                    Color.CYAN to "cian",
-                    Color.BLUE to "azul",
-                    Color.MAGENTA to "magenta",
-                    Color.WHITE to "blanco",
-                    Color.BLACK to "negro"
+                    Color.RED to L.t("rojo"),
+                    Color.rgb(255, 140, 0) to L.t("naranja"),
+                    Color.YELLOW to L.t("amarillo"),
+                    Color.GREEN to L.t("verde"),
+                    Color.CYAN to L.t("cian"),
+                    Color.BLUE to L.t("azul"),
+                    Color.MAGENTA to L.t("magenta"),
+                    Color.WHITE to L.t("blanco"),
+                    Color.BLACK to L.t("negro")
                 )
                 // Los 9 colores caben en el ancho de la pantalla
                 // (v0.3.7; antes el negro quedaba cortado a medias).
@@ -664,8 +665,8 @@ class ImageEditorActivity : Activity() {
                 val cellDp = ((widthDp - 44) / colors.size).coerceIn(36, 48)
                 for ((color, colorName) in colors) {
                     optionsRow.addView(FrameLayout(this).apply {
-                        contentDescription = "Color $colorName" +
-                            if (color == penColor) ", seleccionado" else ""
+                        contentDescription = L.t("Color {0}", colorName) +
+                            if (color == penColor) L.t(", seleccionado") else ""
                         isClickable = true
                         layoutParams = LinearLayout.LayoutParams(
                             dpEd(cellDp), dpEd(52)
@@ -701,8 +702,8 @@ class ImageEditorActivity : Activity() {
             Tool.BLUR, Tool.PIXEL -> {
                 optionsRow.addView(TextView(this).apply {
                     text = if (tool == Tool.BLUR)
-                        "Pinta sobre lo que quieras tapar:"
-                    else "Pinta sobre lo que quieras pixelar:"
+                        L.t("Pinta sobre lo que quieras tapar:")
+                    else L.t("Pinta sobre lo que quieras pixelar:")
                     textSize = 14f
                     setTextColor(pal.muted)
                     setPadding(dpEd(6), 0, dpEd(6), 0)
@@ -714,7 +715,7 @@ class ImageEditorActivity : Activity() {
 
     private fun addBrushChips() {
         val sizes = listOf(
-            "Fino" to 16, "Medio" to 36, "Grueso" to 64, "Muy grueso" to 96
+            L.t("Fino") to 16, L.t("Medio") to 36, L.t("Grueso") to 64, L.t("Muy grueso") to 96
         )
         for ((label, dp) in sizes) {
             optionsRow.addView(chip(label, brushDp == dp) {
@@ -726,11 +727,11 @@ class ImageEditorActivity : Activity() {
 
     private fun showMenu() {
         val options = listOf<Pair<String, () -> Unit>>(
-            "Deshacer" to { undo() },
-            "Rehacer" to { redo() },
-            "Reiniciar a la original" to { confirmReset() },
-            "Guardar copia" to { saveCopy() },
-            "Salir sin guardar" to { confirmExit() }
+            L.t("Deshacer") to { undo() },
+            L.t("Rehacer") to { redo() },
+            L.t("Reiniciar a la original") to { confirmReset() },
+            L.t("Guardar copia") to { saveCopy() },
+            L.t("Salir sin guardar") to { confirmExit() }
         )
         showPlumaMenu(
             title = name,
@@ -756,12 +757,12 @@ class ImageEditorActivity : Activity() {
                     AlertDialog.Builder(this)
                         .setTitle(name)
                         .setMessage(
-                            "Pluma Files no pudo abrir esta imagen " +
-                                "para editarla. Puede ser un formato " +
-                                "que este teléfono no decodifica o un " +
-                                "archivo dañado."
+                            L.t("Pluma Files no pudo abrir esta imagen ") +
+                                L.t("para editarla. Puede ser un formato ") +
+                                L.t("que este teléfono no decodifica o un ") +
+                                L.t("archivo dañado.")
                         )
-                        .setPositiveButton("Cerrar") { _, _ -> finish() }
+                        .setPositiveButton(L.t("Cerrar")) { _, _ -> finish() }
                         .show()
                     return@post
                 }
@@ -771,8 +772,8 @@ class ImageEditorActivity : Activity() {
                 val ext = File(path).extension.lowercase(Locale.US)
                 if (ext in setOf("gif", "heic", "heif", "avif", "bmp")) {
                     toast(
-                        "Se edita el primer cuadro y la copia se " +
-                            "guardará como JPG"
+                        L.t("Se edita el primer cuadro y la copia se ") +
+                            L.t("guardará como JPG")
                     )
                 }
             }
@@ -949,7 +950,7 @@ class ImageEditorActivity : Activity() {
             if (left == 0 && top == 0 && right == bmp.width &&
                 bottom == bmp.height
             ) {
-                toast("El marco ya cubre toda la imagen")
+                toast(L.t("El marco ya cubre toda la imagen"))
                 return
             }
             pushUndo()
@@ -957,10 +958,10 @@ class ImageEditorActivity : Activity() {
                 .copy(Bitmap.Config.ARGB_8888, true)
             canvasView.bitmap = working
             dirty = true
-            toast("Recortada")
+            toast(L.t("Recortada"))
             selectTool(Tool.PEN)
         } catch (e: Throwable) {
-            toast("No se pudo recortar la imagen")
+            toast(L.t("No se pudo recortar la imagen"))
         }
     }
 
@@ -981,7 +982,7 @@ class ImageEditorActivity : Activity() {
     private fun undo() {
         val bmp = working ?: return
         if (undoStack.isEmpty()) {
-            toast("Nada que deshacer")
+            toast(L.t("Nada que deshacer"))
             return
         }
         try {
@@ -991,14 +992,14 @@ class ImageEditorActivity : Activity() {
             dirty = true
             if (tool == Tool.CROP) canvasView.resetCrop(canvasView.cropRatio)
         } catch (e: Throwable) {
-            toast("No se pudo deshacer")
+            toast(L.t("No se pudo deshacer"))
         }
     }
 
     private fun redo() {
         val bmp = working ?: return
         if (redoStack.isEmpty()) {
-            toast("Nada que rehacer")
+            toast(L.t("Nada que rehacer"))
             return
         }
         try {
@@ -1008,20 +1009,20 @@ class ImageEditorActivity : Activity() {
             dirty = true
             if (tool == Tool.CROP) canvasView.resetCrop(canvasView.cropRatio)
         } catch (e: Throwable) {
-            toast("No se pudo rehacer")
+            toast(L.t("No se pudo rehacer"))
         }
     }
 
     private fun confirmReset() {
         if (original == null) return
         AlertDialog.Builder(this)
-            .setTitle("¿Reiniciar a la original?")
+            .setTitle(L.t("¿Reiniciar a la original?"))
             .setMessage(
-                "Se quitarán todos los cambios de esta sesión. " +
-                    "Puedes deshacerlo con el botón Deshacer."
+                L.t("Se quitarán todos los cambios de esta sesión. ") +
+                    L.t("Puedes deshacerlo con el botón Deshacer.")
             )
-            .setNegativeButton("Cancelar", null)
-            .setPositiveButton("Reiniciar") { _, _ ->
+            .setNegativeButton(L.t("Cancelar"), null)
+            .setPositiveButton(L.t("Reiniciar")) { _, _ ->
                 pushUndo()
                 working = original!!.copy(Bitmap.Config.ARGB_8888, true)
                 canvasView.bitmap = working
@@ -1036,12 +1037,12 @@ class ImageEditorActivity : Activity() {
     private fun saveCopy() {
         val bmp = working
         if (bmp == null) {
-            toast("La imagen todavía está cargando")
+            toast(L.t("La imagen todavía está cargando"))
             return
         }
         if (saving) return
         if (!dirty) {
-            toast("Todavía no hay cambios que guardar")
+            toast(L.t("Todavía no hay cambios que guardar"))
             return
         }
         saving = true
@@ -1060,7 +1061,7 @@ class ImageEditorActivity : Activity() {
                 if (isFinishing || isDestroyed) return@post
                 progress.visibility = View.GONE
                 if (saved == null) {
-                    toast("No se pudo guardar la copia")
+                    toast(L.t("No se pudo guardar la copia"))
                     return@post
                 }
                 dirty = false
@@ -1073,16 +1074,16 @@ class ImageEditorActivity : Activity() {
                     saved.length(), saved.lastModified()
                 )
                 AlertDialog.Builder(this)
-                    .setTitle("Copia guardada")
+                    .setTitle(L.t("Copia guardada"))
                     .setMessage(
-                        "«${saved.name}» quedó junto a la original, " +
-                            "que no se tocó."
+                        L.t("«{0}» quedó junto a la original, ", saved.name) +
+                            L.t("que no se tocó.")
                     )
-                    .setPositiveButton("Compartir") { _, _ ->
+                    .setPositiveButton(L.t("Compartir")) { _, _ ->
                         shareFiles(this, listOf(item))
                     }
-                    .setNeutralButton("Abrir") { _, _ -> openFile(this, item) }
-                    .setNegativeButton("Seguir editando", null)
+                    .setNeutralButton(L.t("Abrir")) { _, _ -> openFile(this, item) }
+                    .setNegativeButton(L.t("Seguir editando"), null)
                     .show()
             }
         }
@@ -1104,10 +1105,10 @@ class ImageEditorActivity : Activity() {
             "webp" -> "webp"
             else -> "jpg"
         }
-        var candidate = File(parent, "$base-editada.$outExt")
+        var candidate = File(parent, L.t("{0}-editada.{1}", base, outExt))
         var n = 1
         while (candidate.exists()) {
-            candidate = File(parent, "$base-editada ($n).$outExt")
+            candidate = File(parent, L.t("{0}-editada ({1}).{2}", base, n, outExt))
             n++
         }
         val format = when (outExt) {
@@ -1134,14 +1135,14 @@ class ImageEditorActivity : Activity() {
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("¿Salir sin guardar?")
+            .setTitle(L.t("¿Salir sin guardar?"))
             .setMessage(
-                "Tienes cambios sin guardar. La foto original no " +
-                    "se ha tocado; si sales, los cambios se pierden."
+                L.t("Tienes cambios sin guardar. La foto original no ") +
+                    L.t("se ha tocado; si sales, los cambios se pierden.")
             )
-            .setNegativeButton("Seguir editando", null)
-            .setPositiveButton("Salir") { _, _ -> finish() }
-            .setNeutralButton("Guardar copia") { _, _ -> saveCopy() }
+            .setNegativeButton(L.t("Seguir editando"), null)
+            .setPositiveButton(L.t("Salir")) { _, _ -> finish() }
+            .setNeutralButton(L.t("Guardar copia")) { _, _ -> saveCopy() }
             .show()
     }
 }

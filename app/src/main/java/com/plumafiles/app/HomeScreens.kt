@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Typeface
 import android.os.StatFs
 import android.view.Gravity
@@ -65,46 +66,155 @@ internal fun MainActivity.homeBody(): View {
     val used = (total - free).coerceAtLeast(0)
     val card = cardLayout()
     card.addView(TextView(this).apply {
-        text = "Almacenamiento interno"
+        text = L.t("Almacenamiento interno")
         textSize = 16f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(pal.text)
     })
     card.addView(TextView(this).apply {
         text = if (total > 0) {
-            "${humanSize(used)} usados de ${humanSize(total)} · ${humanSize(free)} libres"
-        } else "No se pudo leer el almacenamiento"
+            L.t("{0} usados de {1} · {2} libres", humanSize(used), humanSize(total), humanSize(free))
+        } else L.t("No se pudo leer el almacenamiento")
         textSize = 13.5f
         setTextColor(pal.muted)
         setPadding(0, dp(4), 0, dp(10))
     })
     card.addView(StorageBar(this, if (total > 0) used.toFloat() / total else 0f, pal.accent, pal.chip))
-    card.contentDescription = "Almacenamiento interno" +
-        if (total > 0) ", ${humanSize(used)} usados de " +
-            "${humanSize(total)}, ${humanSize(free)} libres" else ""
+    card.contentDescription = L.t("Almacenamiento interno") +
+        if (total > 0) L.t(", {0} usados de ", humanSize(used)) +
+            L.t("{0}, {1} libres", humanSize(total), humanSize(free)) else ""
     card.setOnClickListener {
         stack.add(Screen(Kind.FOLDER, "Almacenamiento interno", rootPath)); render()
     }
     col.addView(card)
 
+    // Idioma (v1.0.6): Español / English, guardado en
+    // preferencias; al cambiar se repinta toda la app y la
+    // próxima apertura ya sale en ese idioma.
+    col.addView(sectionTitle(L.t("Idioma")))
+    val langRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+    for ((code, label) in listOf("es" to "Español", "en" to "English")) {
+        val selected = L.lang == code
+        langRow.addView(TextView(this).apply {
+            text = label
+            textSize = 15f
+            gravity = Gravity.CENTER
+            minHeight = dp(48)
+            if (selected) typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (selected) Color.WHITE else pal.text)
+            background = rounded(
+                if (selected) pal.accent else pal.chip, dp(999)
+            )
+            isClickable = true
+            isFocusable = true
+            contentDescription = label +
+                if (selected) L.t(", seleccionado") else ""
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { if (code == "es") marginEnd = dp(10) }
+            setOnClickListener {
+                if (L.lang != code) {
+                    L.set(this@homeBody, code)
+                    render()
+                }
+            }
+        })
+    }
+    col.addView(langRow)
+
     // Favoritos (v0.3.1) al inicio, antes de Categorías, solo
     // si hay alguno marcado.
     val favCount = synchronized(favoritesLock) { favorites.size }
     if (favCount > 0) {
-        col.addView(sectionTitle("Favoritos"))
+        col.addView(sectionTitle(L.t("Favoritos")))
         col.addView(accessRow(
-            PromoIcon.HEART_FILLED, "Favoritos",
-            if (favCount == 1) "1 archivo marcado"
-            else "$favCount archivos marcados"
+            PromoIcon.HEART_FILLED, L.t("Favoritos"),
+            if (favCount == 1) L.t("1 archivo marcado")
+            else L.t("{0} archivos marcados", favCount)
         ) {
             stack.add(Screen(Kind.FAVORITES, "Favoritos")); render()
         })
     }
 
-    col.addView(sectionTitle("Categorías"))
+    // Etiquetas de colores (v1.0.6): un punto por color con
+    // su conteo; tocar un color abre su lista. Se muestra
+    // siempre para que se descubra la función, aunque aún
+    // no haya nada marcado.
+    col.addView(sectionTitle(L.t("Etiquetas")))
+    val tagCounts = synchronized(tagsLock) { TagRules.counts(tags) }
+    val tagCard = cardLayout().apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        isClickable = false
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+    TAG_COLORS.forEach { color ->
+        val count = tagCounts[color.id] ?: 0
+        val cell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setPadding(dp(2), dp(6), dp(2), dp(6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = L.t("Etiqueta {0}, ", L.t(color.label.lowercase())) +
+                L.t("{0} elemento(s)", count)
+            setOnClickListener {
+                if (count == 0) {
+                    toast(
+                        L.t("Nada con etiqueta {0} ", L.t(color.label.lowercase())) +
+                            L.t("todavía. Marca un archivo desde su menú: ") +
+                            L.t("«Etiqueta».")
+                    )
+                } else {
+                    stack.add(
+                        Screen(
+                            Kind.TAGS,
+                            "Etiqueta · ${color.label}",
+                            color.id
+                        )
+                    )
+                    render()
+                }
+            }
+        }
+        cell.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = android.graphics.drawable.GradientDrawable()
+                .apply {
+                    shape =
+                        android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(color.argb)
+                    setStroke(dp(2).coerceAtLeast(1), Color.WHITE)
+                }
+            alpha = if (count == 0) 0.45f else 1f
+        })
+        cell.addView(TextView(this).apply {
+            text = count.toString()
+            textSize = 12.5f
+            setTextColor(pal.muted)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, 0)
+        })
+        tagCard.addView(cell)
+    }
+    col.addView(tagCard)
+
+    col.addView(sectionTitle(L.t("Categorías")))
     if (scanning && scanCache == null && mediaCounts.isEmpty()) {
         col.addView(TextView(this).apply {
-            text = "Contando tus archivos…"
+            text = L.t("Contando tus archivos…")
             textSize = 13f
             setTextColor(pal.muted)
             setPadding(0, 0, 0, dp(8))
@@ -130,7 +240,7 @@ internal fun MainActivity.homeBody(): View {
                         .apply { gravity = Gravity.CENTER_HORIZONTAL }
                 })
                 c.addView(TextView(this).apply {
-                    text = cat.title; textSize = 14f
+                    text = L.t(cat.title); textSize = 14f
                     typeface = Typeface.DEFAULT_BOLD
                     setTextColor(pal.text); gravity = Gravity.CENTER
                 })
@@ -138,8 +248,8 @@ internal fun MainActivity.homeBody(): View {
                     text = count?.toString() ?: "…"
                     textSize = 12.5f; setTextColor(pal.muted); gravity = Gravity.CENTER
                 })
-                c.contentDescription = cat.title +
-                    (count?.let { ", $it archivos" } ?: "")
+                c.contentDescription = L.t(cat.title) +
+                    (count?.let { L.t(", {0} archivos", it) } ?: "")
                 c.setOnClickListener {
                     // Descargas también es categoría (v0.2.2):
                     // archivos directos en Download/, igual que
@@ -167,16 +277,27 @@ internal fun MainActivity.homeBody(): View {
         i += 3
     }
 
-    col.addView(sectionTitle("Accesos"))
-    col.addView(accessRow(PromoIcon.CLOCK, "Recientes", "Lo último que se modificó") {
+    col.addView(sectionTitle(L.t("Accesos")))
+    // Biblioteca de música (v1.1.0): listas, artistas,
+    // álbumes, favoritas, historial y estadísticas.
+    col.addView(accessRow(
+        PromoIcon.MUSIC, L.t("Música"),
+        L.t("Listas, artistas, álbumes y más")
+    ) {
+        openScreenSafely(
+            L.t("Biblioteca de música"),
+            L.t("No se pudo abrir la biblioteca")
+        ) { Intent(this, MusicLibraryActivity::class.java) }
+    })
+    col.addView(accessRow(PromoIcon.CLOCK, L.t("Recientes"), L.t("Lo último que se modificó")) {
         stack.add(Screen(Kind.RECENT, "Recientes")); render()
     })
-    col.addView(accessRow(PromoIcon.EXPAND, "Archivos grandes", "Los que más espacio ocupan") {
+    col.addView(accessRow(PromoIcon.EXPAND, L.t("Archivos grandes"), L.t("Los que más espacio ocupan")) {
         stack.add(Screen(Kind.LARGE, "Archivos grandes")); render()
     })
     col.addView(accessRow(
-        PromoIcon.COPY, "Duplicados",
-        "Copias exactas y espacio recuperable"
+        PromoIcon.COPY, L.t("Duplicados"),
+        L.t("Copias exactas y espacio recuperable")
     ) {
         stack.add(Screen(Kind.DUPLICATES, "Duplicados"))
         render()
@@ -184,26 +305,26 @@ internal fun MainActivity.homeBody(): View {
             startDuplicateScan()
     })
     col.addView(accessRow(
-        PromoIcon.MAP, "Mapa de espacio",
-        "Qué carpetas pesan más"
+        PromoIcon.MAP, L.t("Mapa de espacio"),
+        L.t("Qué carpetas pesan más")
     ) {
         stack.add(Screen(Kind.SPACE_MAP, "Mapa de espacio", rootPath))
         render()
         startSpaceMap(rootPath)
     })
-    col.addView(accessRow(PromoIcon.TRASH, "Papelera", "Restaurar o vaciar lo borrado") {
+    col.addView(accessRow(PromoIcon.TRASH, L.t("Papelera"), L.t("Restaurar o vaciar lo borrado")) {
         stack.add(Screen(Kind.TRASH, "Papelera")); render()
     })
-    col.addView(accessRow(PromoIcon.PHONE, "Almacenamiento interno", "Todas tus carpetas") {
+    col.addView(accessRow(PromoIcon.PHONE, L.t("Almacenamiento interno"), L.t("Todas tus carpetas")) {
         stack.add(Screen(Kind.FOLDER, "Almacenamiento interno", rootPath)); render()
     })
     col.addView(accessRow(
-        PromoIcon.SETTINGS, "Ajustes y respaldo",
-        "Archivos ocultos, respaldo y diagnóstico"
+        PromoIcon.SETTINGS, L.t("Ajustes y respaldo"),
+        L.t("Archivos ocultos, respaldo y diagnóstico")
     ) { showSettingsDialog() })
     col.addView(TextView(this).apply {
-        text = "Pluma Files ${appVersionName(this@homeBody)}" +
-            " · Sin anuncios, sin cuentas, sin internet"
+        text = L.t("Pluma Files {0}", appVersionName(this@homeBody)) +
+            L.t(" · Sin anuncios, sin cuentas, sin internet")
         textSize = 12f
         setTextColor(pal.muted)
         gravity = Gravity.CENTER
@@ -214,7 +335,7 @@ internal fun MainActivity.homeBody(): View {
 }
 
 private fun MainActivity.sectionTitle(text: String) = TextView(this).apply {
-    this.text = text
+    this.text = L.t(text)
     textSize = 17f
     typeface = Typeface.DEFAULT_BOLD
     setTextColor(pal.text)
@@ -238,17 +359,17 @@ private fun MainActivity.accessRow(icon: PromoIcon, title: String, subtitle: Str
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     }
     texts.addView(TextView(this).apply {
-        text = title; textSize = 15.5f
+        text = L.t(title); textSize = 15.5f
         typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.text)
     })
     texts.addView(TextView(this).apply {
-        text = subtitle; textSize = 13f; setTextColor(pal.muted)
+        text = L.t(subtitle); textSize = 13f; setTextColor(pal.muted)
     })
     row.addView(texts)
     row.addView(PromoIconView(this, PromoIcon.NEXT, pal.muted).apply {
         layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
     })
-    row.contentDescription = "$title, $subtitle"
+    row.contentDescription = "${L.t(title)}, ${L.t(subtitle)}"
     row.minimumHeight = dp(56)
     row.setOnClickListener { action() }
     return row
@@ -292,24 +413,24 @@ internal fun MainActivity.maybeShowDiagnosticNotice() {
     if (!PlumaDiagnostics.hasPending(this)) return
     diagnosticNoticeOpen = true
     AlertDialog.Builder(this)
-        .setTitle("Pluma se cerró por un fallo")
+        .setTitle(L.t("Pluma se cerró por un fallo"))
         .setMessage(
-            "Quedó guardado un diagnóstico con la zona y el " +
-                "error, sin rutas ni datos personales. " +
-                "Compártelo para corregirlo con datos."
+            L.t("Quedó guardado un diagnóstico con la zona y el ") +
+                L.t("error, sin rutas ni datos personales. ") +
+                L.t("Compártelo para corregirlo con datos.")
         )
-        .setPositiveButton("Compartir diagnóstico") { _, _ ->
+        .setPositiveButton(L.t("Compartir diagnóstico")) { _, _ ->
             PlumaDiagnostics.clearPending(this)
             diagnosticNoticeOpen = false
             sharePlumaDiagnostic(this)
         }
-        .setNeutralButton("Borrar diagnóstico") { _, _ ->
+        .setNeutralButton(L.t("Borrar diagnóstico")) { _, _ ->
             diagnosticNoticeOpen = false
             if (PlumaDiagnostics.delete(this))
-                toast("Diagnóstico borrado")
-            else toast("No se pudo borrar el diagnóstico")
+                toast(L.t("Diagnóstico borrado"))
+            else toast(L.t("No se pudo borrar el diagnóstico"))
         }
-        .setNegativeButton("Ahora no") { _, _ ->
+        .setNegativeButton(L.t("Ahora no")) { _, _ ->
             PlumaDiagnostics.clearPending(this)
             diagnosticNoticeOpen = false
         }
@@ -324,8 +445,8 @@ internal fun MainActivity.showSettingsDialog() {
     val hasDiag = plumaDiagnosticFile(this).isFile
     val options = mutableListOf<Pair<String, () -> Unit>>()
     options.add(
-        (if (showHidden) "Archivos ocultos: se muestran"
-         else "Archivos ocultos: no se muestran") to {
+        (if (showHidden) L.t("Archivos ocultos: se muestran")
+         else L.t("Archivos ocultos: no se muestran")) to {
             val now = !showHidden
             prefs.edit().putBoolean("show_hidden", now).apply()
             // Los conteos cambian con el ajuste: se cuentan
@@ -333,28 +454,44 @@ internal fun MainActivity.showSettingsDialog() {
             mediaCounts = emptyMap()
             refreshCounts(force = true)
             toast(
-                if (now) "Ahora se muestran los archivos ocultos"
-                else "Archivos ocultos fuera de las listas"
+                if (now) L.t("Ahora se muestran los archivos ocultos")
+                else L.t("Archivos ocultos fuera de las listas")
             )
             render()
         }
     )
-    options.add("Exportar respaldo de favoritos y ajustes" to {
+    options.add(
+        (L.t("Idioma") + ": " +
+            if (L.isEnglish) "English" else "Español") to {
+            showPlumaChoiceSheet(
+                title = L.t("Idioma"),
+                options = listOf(
+                    "Español" to PromoIcon.LIST,
+                    "English" to PromoIcon.LIST
+                ),
+                selectedIndex = if (L.isEnglish) 1 else 0
+            ) { which ->
+                L.set(this, if (which == 1) "en" else "es")
+                render()
+            }
+        }
+    )
+    options.add(L.t("Exportar respaldo de favoritos y ajustes") to {
         exportBackup()
     })
-    options.add("Importar respaldo" to { importBackup() })
+    options.add(L.t("Importar respaldo") to { importBackup() })
     if (hasDiag) {
-        options.add("Compartir diagnóstico" to {
+        options.add(L.t("Compartir diagnóstico") to {
             sharePlumaDiagnostic(this)
         })
-        options.add("Borrar diagnóstico" to {
+        options.add(L.t("Borrar diagnóstico") to {
             if (PlumaDiagnostics.delete(this))
-                toast("Diagnóstico borrado")
-            else toast("No se pudo borrar el diagnóstico")
+                toast(L.t("Diagnóstico borrado"))
+            else toast(L.t("No se pudo borrar el diagnóstico"))
         })
     }
     showPlumaMenu(
-        title = "Ajustes y respaldo",
+        title = L.t("Ajustes y respaldo"),
         fallbackIcon = PromoIcon.SETTINGS,
         options = options
     )
@@ -374,7 +511,8 @@ private fun MainActivity.currentBackup(): PlumaBackup = PlumaBackup(
     officePrintPptx = prefs.getBoolean("office_print_pptx", true),
     eqSettings = EqSettingsStore.load(prefs),
     eqCustom = EqSettingsStore.loadCustom(prefs),
-    crossfadeSeconds = CrossfadeStore.load(prefs)
+    crossfadeSeconds = CrossfadeStore.load(prefs),
+    tags = synchronized(tagsLock) { tags.toMap() }
 )
 
 /** Exportar (punto 5): el selector del sistema deja elegir
@@ -389,7 +527,7 @@ private fun MainActivity.exportBackup() {
         @Suppress("DEPRECATION")
         startActivityForResult(intent, REQ_EXPORT_BACKUP)
     } catch (e: Throwable) {
-        toast("No se pudo abrir el selector de carpeta")
+        toast(L.t("No se pudo abrir el selector de carpeta"))
     }
 }
 
@@ -409,7 +547,7 @@ private fun MainActivity.importBackup() {
         @Suppress("DEPRECATION")
         startActivityForResult(intent, REQ_IMPORT_BACKUP)
     } catch (e: Throwable) {
-        toast("No se pudo abrir el selector de archivos")
+        toast(L.t("No se pudo abrir el selector de archivos"))
     }
 }
 
@@ -429,15 +567,15 @@ internal fun MainActivity.handleBackupActivityResult(
                 )
                 contentResolver.openOutputStream(uri, "wt")
                     ?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                    ?: throw IllegalStateException("sin salida")
+                    ?: throw IllegalStateException(L.t("sin salida"))
                 true
             } catch (e: Throwable) {
                 false
             }
             runOnUiThread {
                 toast(
-                    if (ok) "Respaldo guardado"
-                    else "No se pudo guardar el respaldo"
+                    if (ok) L.t("Respaldo guardado")
+                    else L.t("No se pudo guardar el respaldo")
                 )
             }
         }
@@ -456,8 +594,8 @@ internal fun MainActivity.handleBackupActivityResult(
             runOnUiThread {
                 if (backup == null) {
                     toast(
-                        "Ese archivo no es un respaldo válido " +
-                            "de Pluma Files; no se tocó nada"
+                        L.t("Ese archivo no es un respaldo válido ") +
+                            L.t("de Pluma Files; no se tocó nada")
                     )
                 } else {
                     confirmApplyBackup(backup)
@@ -468,20 +606,23 @@ internal fun MainActivity.handleBackupActivityResult(
 }
 
 /** Restaurar solo tras confirmación: los favoritos
- *  actuales nunca se reemplazan sin que el autor acepte. */
+ *  actuales nunca se reemplazan sin que Kevin acepte. */
 private fun MainActivity.confirmApplyBackup(backup: PlumaBackup) {
     val current = synchronized(favoritesLock) { favorites.size }
+    val currentTags = synchronized(tagsLock) { tags.size }
     AlertDialog.Builder(this)
-        .setTitle("Restaurar respaldo")
+        .setTitle(L.t("Restaurar respaldo"))
         .setMessage(
-            "El respaldo trae ${backup.favorites.size} " +
-                "favorito(s) y tus ajustes (tema, orden, " +
-                "vista, archivos ocultos).\n\n" +
-                "Tus $current favorito(s) actuales se " +
-                "reemplazan por los del respaldo."
+            L.t("El respaldo trae {0} ", backup.favorites.size) +
+                L.t("favorito(s), {0} etiqueta(s) ", backup.tags.size) +
+                L.t("y tus ajustes (tema, orden, vista, archivos ") +
+                L.t("ocultos).\n\n") +
+                L.t("Tus {0} favorito(s) y {1} ", current, currentTags) +
+                L.t("etiqueta(s) actuales se reemplazan por los ") +
+                L.t("del respaldo.")
         )
-        .setNegativeButton("Cancelar", null)
-        .setPositiveButton("Restaurar") { _, _ ->
+        .setNegativeButton(L.t("Cancelar"), null)
+        .setPositiveButton(L.t("Restaurar")) { _, _ ->
             val hiddenChanged = backup.showHidden != showHidden
             prefs.edit()
                 .putInt("theme", backup.theme)
@@ -511,11 +652,17 @@ private fun MainActivity.confirmApplyBackup(backup: PlumaBackup) {
                 Favorites.save(this, favorites.toSet())
             }
             pruneFavoritesAsync()
+            synchronized(tagsLock) {
+                tags.clear()
+                tags.putAll(TagRules.sanitize(backup.tags))
+                Tags.save(this, tags.toMap())
+            }
+            pruneTagsAsync()
             if (hiddenChanged) {
                 mediaCounts = emptyMap()
                 refreshCounts(force = true)
             }
-            toast("Respaldo restaurado")
+            toast(L.t("Respaldo restaurado"))
             render()
         }
         .show()
@@ -523,13 +670,13 @@ private fun MainActivity.confirmApplyBackup(backup: PlumaBackup) {
 
 internal fun MainActivity.showSortDialog() {
     // Hoja promo v1.0.2: tarjetas con icono, elegida con
-    // borde turquesa y check (maqueta aprobada por el autor).
+    // borde turquesa y check (maqueta aprobada por Kevin).
     showPlumaChoiceSheet(
-        title = "Ordenar por",
+        title = L.t("Ordenar por"),
         options = listOf(
-            "Nombre (A–Z)" to PromoIcon.SORT,
-            "Fecha (más reciente primero)" to PromoIcon.CLOCK,
-            "Tamaño (más grande primero)" to PromoIcon.LIST
+            L.t("Nombre (A–Z)") to PromoIcon.SORT,
+            L.t("Fecha (más reciente primero)") to PromoIcon.CLOCK,
+            L.t("Tamaño (más grande primero)") to PromoIcon.LIST
         ),
         selectedIndex = sortMode
     ) { which ->
@@ -540,11 +687,11 @@ internal fun MainActivity.showSortDialog() {
 
 internal fun MainActivity.showThemeDialog() {
     showPlumaChoiceSheet(
-        title = "Tema",
+        title = L.t("Tema"),
         options = listOf(
-            "Seguir al sistema" to PromoIcon.SUN,
-            "Claro" to PromoIcon.SUN,
-            "Oscuro" to PromoIcon.MOON
+            L.t("Seguir al sistema") to PromoIcon.SUN,
+            L.t("Claro") to PromoIcon.SUN,
+            L.t("Oscuro") to PromoIcon.MOON
         ),
         selectedIndex = prefs.getInt("theme", 0)
     ) { which ->

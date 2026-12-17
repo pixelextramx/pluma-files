@@ -5,7 +5,7 @@
 //! Seguridad: la recursión nunca sigue enlaces simbólicos a carpetas y el
 //! borrado permanente solo acepta rutas dentro de `.PlumaTrash`.
 //!
-//! v0.0.2: listado optimizado tras la medición real en el Motorola de el usuario
+//! v0.0.2: listado optimizado tras la medición real en el Motorola de Kevin
 //! (DCIM/Camera, 990 elementos, 470.81 ms con la v0.0.1):
 //! - `file_type()` del DirEntry (sale del propio listado, sin syscall extra)
 //!   decide si es carpeta; las carpetas ya no piden metadatos.
@@ -28,7 +28,13 @@ use std::time::{Instant, UNIX_EPOCH};
 uniffi::setup_scaffolding!();
 
 mod archive;
-pub use archive::{create_zip, extract_archive, list_archive, ArchiveEntry, ArchiveListing, ProgressCallback};
+pub use archive::{
+    create_zip, create_zip_password, extract_archive, list_archive, ArchiveEntry, ArchiveListing,
+    ProgressCallback,
+};
+
+mod epub;
+pub use epub::{epub_open, EpubBook, EpubChapter};
 
 mod text;
 pub use text::{read_text_file, search_text, TextDocument, TextMatch};
@@ -449,7 +455,7 @@ pub fn list_dir(path: String) -> Result<Listing, PlumaError> {
 /// Salta la papelera (.PlumaTrash), las miniaturas de Android
 /// (carpetas `.thumbnails`, v0.1.11: son ruido que inflaba las
 /// categorías; la navegación por carpetas con list_dir sí las
-/// muestra si el usuario entra a mano), Android/data y Android/obb
+/// muestra si Kevin entra a mano), Android/data y Android/obb
 /// (relativos a root), los enlaces a carpetas y las carpetas ilegibles.
 /// Sin límite artificial de resultados: Kotlin ordena/filtra encima.
 #[uniffi::export]

@@ -10,7 +10,8 @@
 //!   Nunca se sobrescribe: si el nombre ya existe se guarda «nombre (1)»,
 //!   igual que al copiar.
 //! - Contraseñas (v0.1.3): ZIP ZipCrypto y AES (128/192/256, AE-1/AE-2)
-//!   con la feature `aes-crypto`; RAR4/RAR5 con contraseña, incluidos
+//!   con la feature `aes-crypto`; desde v1.0.6 también se crea ZIP
+//!   cifrado AES-256 (`create_zip_password`). RAR4/RAR5 con contraseña, incluidos
 //!   nombres cifrados (encabezados). La contraseña solo vive en memoria
 //!   durante la llamada: no se guarda en disco ni se escribe en logs.
 //!   Sin contraseña (o con una incorrecta) se devuelve un error tipado
@@ -925,6 +926,38 @@ pub fn create_zip(
     zip_name: String,
     progress: Option<Box<dyn ProgressCallback>>,
 ) -> Result<String, PlumaError> {
+    create_zip_impl(paths, dest_dir, zip_name, None, progress.as_deref())
+}
+
+/// Como `create_zip`, pero cada archivo va cifrado con AES-256
+/// (AE-2, sal aleatoria por entrada; feature `aes-crypto` que ya
+/// se usaba para leer). Los nombres quedan visibles, como en todo
+/// ZIP con contraseña; las entradas de carpeta no se cifran.
+/// La contraseña solo vive en memoria durante la llamada.
+/// El progreso va como en `create_zip` (`Option<Box<dyn …>>`):
+/// UniFFI 0.33 no acepta `Arc<dyn ProgressCallback>` para una
+/// callback interface (no compila).
+#[uniffi::export]
+pub fn create_zip_password(
+    paths: Vec<String>,
+    dest_dir: String,
+    name: String,
+    password: String,
+    progress: Option<Box<dyn ProgressCallback>>,
+) -> Result<String, PlumaError> {
+    if password.is_empty() {
+        return Err(err("La contraseña no puede estar vacía".to_string()));
+    }
+    create_zip_impl(paths, dest_dir, name, Some(&password), progress.as_deref())
+}
+
+fn create_zip_impl(
+    paths: Vec<String>,
+    dest_dir: String,
+    zip_name: String,
+    password: Option<&str>,
+    progress: Option<&dyn ProgressCallback>,
+) -> Result<String, PlumaError> {
     let dest = Path::new(&dest_dir);
     fs::create_dir_all(dest).map_err(crate::io_err)?;
     let name = if zip_name.to_lowercase().ends_with(".zip") {
@@ -950,6 +983,12 @@ pub fn create_zip(
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .large_file(true);
+    // Con contraseña, solo los archivos se cifran (AES-256); las
+    // carpetas quedan como entradas normales, sin datos que cifrar.
+    let file_options = match password {
+        Some(pw) => options.with_aes_encryption(zip::AesMode::Aes256, pw),
+        None => options,
+    };
     let write_all = |writer: &mut zip::ZipWriter<File>| -> Result<(), PlumaError> {
         for d in &dirs {
             writer
@@ -957,14 +996,14 @@ pub fn create_zip(
                 .map_err(|e| err(e.to_string()))?;
         }
         for (i, (file, arc_name)) in files.iter().enumerate() {
-            report(progress.as_deref(), i as u32, total, &entry_name(arc_name));
+            report(progress, i as u32, total, &entry_name(arc_name));
             writer
-                .start_file(arc_name.clone(), options)
+                .start_file(arc_name.clone(), file_options)
                 .map_err(|e| err(e.to_string()))?;
             let mut input = File::open(file).map_err(crate::io_err)?;
             io::copy(&mut input, writer).map_err(crate::io_err)?;
         }
-        report(progress.as_deref(), total, total, "");
+        report(progress, total, total, "");
         Ok(())
     };
     match write_all(&mut writer).and_then(|()| {
@@ -1256,6 +1295,68 @@ mod tests {
         .unwrap();
         assert!(created.ends_with("respaldo (1).zip"), "{created}");
         assert_eq!(fs::read(base.join("respaldo.zip")).unwrap(), b"viejo");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn crear_zip_con_contrasena_aes256_ida_y_vuelta() {
+        struct Contador(std::sync::Arc<std::sync::Mutex<Vec<(u32, u32)>>>);
+        impl ProgressCallback for Contador {
+            fn on_progress(&self, done: u32, total: u32, _name: String) {
+                self.0.lock().unwrap().push((done, total));
+            }
+        }
+        let base = temp_base("zip-crear-aes");
+        fs::create_dir_all(base.join("carpeta")).unwrap();
+        fs::write(base.join("carpeta/nota.txt"), b"hola cifrado").unwrap();
+        fs::write(base.join("suelto.txt"), b"suelto cifrado").unwrap();
+
+        let llamadas = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let zip_path = create_zip_password(
+            vec![s(&base.join("carpeta")), s(&base.join("suelto.txt"))],
+            s(&base),
+            "secreto".to_string(),
+            "pluma123".to_string(),
+            Some(Box::new(Contador(llamadas.clone()))),
+        )
+        .unwrap();
+        assert!(zip_path.ends_with("secreto.zip"), "{zip_path}");
+        // Progreso: una llamada por archivo y cierre (2, 2).
+        let llamadas = llamadas.lock().unwrap().clone();
+        assert_eq!(llamadas.last(), Some(&(2, 2)), "{llamadas:?}");
+
+        // Con el lector existente: sin contraseña avisa que la pide,
+        // con una incorrecta error tipado y nada extraído.
+        let listing = list_archive(zip_path.clone(), None).unwrap();
+        assert!(listing.needs_password);
+        let dest = base.join("salida");
+        let err = extract_archive(zip_path.clone(), s(&dest), None, None).unwrap_err();
+        assert!(matches!(err, PlumaError::PasswordRequired { .. }), "{err}");
+        let err =
+            extract_archive(zip_path.clone(), s(&dest), Some("mala".into()), None).unwrap_err();
+        assert!(matches!(err, PlumaError::WrongPassword { .. }), "{err}");
+        assert!(!dest.join("carpeta/nota.txt").exists());
+        // Correcta: extrae todo, carpeta incluida.
+        let result =
+            extract_archive(zip_path, s(&dest), Some("pluma123".into()), None).unwrap();
+        assert_eq!(result.failed, 0, "{:?}", result.errors);
+        assert_eq!(
+            fs::read(dest.join("carpeta/nota.txt")).unwrap(),
+            b"hola cifrado"
+        );
+        assert_eq!(fs::read(dest.join("suelto.txt")).unwrap(), b"suelto cifrado");
+
+        // Contraseña vacía: error claro y no crea archivo.
+        let err = create_zip_password(
+            vec![s(&base.join("suelto.txt"))],
+            s(&base),
+            "vacio".to_string(),
+            String::new(),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("vacía"), "{err}");
+        assert!(!base.join("vacio.zip").exists());
         let _ = fs::remove_dir_all(&base);
     }
 

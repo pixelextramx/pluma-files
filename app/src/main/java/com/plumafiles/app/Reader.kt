@@ -69,12 +69,12 @@ import kotlin.math.roundToInt
 
 // ---------- Tema compartido con MainActivity ----------
 
-private data class ReaderPalette(
+internal data class ReaderPalette(
     val bg: Int, val card: Int, val text: Int, val muted: Int,
     val accent: Int, val chip: Int, val dark: Boolean
 )
 
-private fun readerPalette(activity: Activity, prefs: SharedPreferences): ReaderPalette {
+internal fun readerPalette(activity: Activity, prefs: SharedPreferences): ReaderPalette {
     val mode = prefs.getInt("theme", 0) // 0 sistema, 1 claro, 2 oscuro
     val systemDark = (activity.resources.configuration.uiMode and
         Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -94,7 +94,7 @@ private fun readerPalette(activity: Activity, prefs: SharedPreferences): ReaderP
 
 private val NAVY = Color.rgb(13, 27, 76)
 
-private fun Activity.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+internal fun Activity.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
 /** Encabezado azul marino igual al resto de la app, sin encimarse
  *  con la barra de estado. */
@@ -105,7 +105,7 @@ class ReaderButton(
     val description: String, val action: () -> Unit
 )
 
-private fun Activity.readerHeader(
+internal fun Activity.readerHeader(
     title: String,
     subtitle: TextView,
     buttons: List<ReaderButton>
@@ -126,7 +126,7 @@ private fun Activity.readerHeader(
         insets
     }
     header.addView(FrameLayout(this).apply {
-        contentDescription = "Volver"
+        contentDescription = L.t("Volver")
         isClickable = true
         layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         addView(PromoIconView(this@readerHeader, PromoIcon.BACK, Color.WHITE).apply {
@@ -187,12 +187,12 @@ private fun Activity.readerHeader(
     return header
 }
 
-private fun Activity.readerError(name: String, message: String, item: Item) {
+internal fun Activity.readerError(name: String, message: String, item: Item) {
     AlertDialog.Builder(this)
         .setTitle(name)
-        .setMessage(message)
-        .setPositiveButton("Abrir con otra app") { _, _ -> openFile(this, item); finish() }
-        .setNegativeButton("Cerrar") { _, _ -> finish() }
+        .setMessage(L.t(message))
+        .setPositiveButton(L.t("Abrir con otra app")) { _, _ -> openFile(this, item); finish() }
+        .setNegativeButton(L.t("Cerrar")) { _, _ -> finish() }
         .setOnCancelListener { finish() }
         .show()
 }
@@ -242,16 +242,17 @@ class TextReaderActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PlumaDiagnostics.noteZone("Lector de texto")
+        L.init(this)
+        PlumaDiagnostics.noteZone(L.t("Lector de texto"))
         try {
             onCreateInner()
         } catch (e: Throwable) {
             // v0.2.6: aviso en español en vez de cerrar la app.
-            val safeName = if (::name.isInitialized) name else "Archivo de texto"
+            val safeName = if (::name.isInitialized) name else L.t("Archivo de texto")
             val safePath = if (::path.isInitialized) path else ""
             readerError(
                 safeName,
-                "No se pudo abrir el lector de texto. Prueba con otra app.",
+                L.t("No se pudo abrir el lector de texto. Prueba con otra app."),
                 Item(safePath, safeName, false, 0, 0)
             )
         }
@@ -270,12 +271,12 @@ class TextReaderActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(pal.bg)
         }
-        subtitle = TextView(this).apply { text = "Cargando…" }
+        subtitle = TextView(this).apply { text = L.t("Cargando…") }
         root.addView(readerHeader(name, subtitle, listOf(
-            ReaderButton(PromoIcon.SEARCH, null, "Buscar en el documento") { toggleSearch() },
-            ReaderButton(null, "A−", "Letra más pequeña") { changeFont(-1f) },
-            ReaderButton(null, "A+", "Letra más grande") { changeFont(1f) },
-            ReaderButton(PromoIcon.MORE, null, "Más opciones") { showMenu() }
+            ReaderButton(PromoIcon.SEARCH, null, L.t("Buscar en el documento")) { toggleSearch() },
+            ReaderButton(null, "A−", L.t("Letra más pequeña")) { changeFont(-1f) },
+            ReaderButton(null, "A+", L.t("Letra más grande")) { changeFont(1f) },
+            ReaderButton(PromoIcon.MORE, null, L.t("Más opciones")) { showMenu() }
         )))
         root.addView(buildSearchBar())
         banner = TextView(this).apply {
@@ -318,21 +319,21 @@ class TextReaderActivity : Activity() {
                 runOnUiThread {
                   try {
                     doc = loaded
-                    subtitle.text = "${RustSafe.formatCount(loaded.lineCount)} líneas · " +
-                        "${RustSafe.formatCount(loaded.wordCount)} palabras · " +
+                    subtitle.text = L.t("{0} líneas · ", RustSafe.formatCount(loaded.lineCount)) +
+                        L.t("{0} palabras · ", RustSafe.formatCount(loaded.wordCount)) +
                         "${loaded.encoding} · ${humanSize(RustSafe.count(loaded.totalBytes))}"
                     if (loaded.truncated) {
-                        banner.text = "Archivo muy grande: se muestran los " +
-                            "primeros ${humanSize(RustSafe.count(loaded.loadedBytes))} de " +
+                        banner.text = L.t("Archivo muy grande: se muestran los ") +
+                            L.t("primeros {0} de ", humanSize(RustSafe.count(loaded.loadedBytes))) +
                             "${humanSize(RustSafe.count(loaded.totalBytes))}. " +
-                            "Ábrelo con otra app para verlo completo."
+                            L.t("Ábrelo con otra app para verlo completo.")
                         banner.visibility = View.VISIBLE
                     }
                     renderContent()
                   } catch (e: Throwable) {
                     readerError(
                         name,
-                        "No se pudo mostrar el archivo. Prueba con otra app.",
+                        L.t("No se pudo mostrar el archivo. Prueba con otra app."),
                         item
                     )
                   }
@@ -344,10 +345,10 @@ class TextReaderActivity : Activity() {
                         name,
                         when {
                             detail != null && detail.contains("binario") ->
-                                "Este archivo parece binario, no texto, así que " +
-                                    "no se puede leer aquí."
-                            else -> "No se pudo leer el archivo. Puede estar " +
-                                "dañado o en una carpeta protegida."
+                                L.t("Este archivo parece binario, no texto, así que ") +
+                                    L.t("no se puede leer aquí.")
+                            else -> L.t("No se pudo leer el archivo. Puede estar ") +
+                                L.t("dañado o en una carpeta protegida.")
                         },
                         item
                     )
@@ -368,7 +369,7 @@ class TextReaderActivity : Activity() {
                 renderErrorShown = true
                 readerError(
                     name,
-                    "No se pudo mostrar el archivo. Prueba con otra app.",
+                    L.t("No se pudo mostrar el archivo. Prueba con otra app."),
                     item
                 )
             }
@@ -665,7 +666,7 @@ class TextReaderActivity : Activity() {
             minWidth = dp(56)
         }
         searchInput = EditText(this).apply {
-            hint = "Buscar en el documento…"
+            hint = L.t("Buscar en el documento…")
             textSize = 16f
             setTextColor(pal.text)
             setHintTextColor(pal.muted)
@@ -696,9 +697,9 @@ class TextReaderActivity : Activity() {
             visibility = View.GONE
             addView(searchInput)
             addView(searchCount)
-            addView(searchButton(PromoIcon.UP, "Coincidencia anterior") { stepMatch(-1) })
-            addView(searchButton(PromoIcon.DOWN, "Coincidencia siguiente") { stepMatch(1) })
-            addView(searchButton(PromoIcon.CLOSE, "Cerrar búsqueda") { toggleSearch() })
+            addView(searchButton(PromoIcon.UP, L.t("Coincidencia anterior")) { stepMatch(-1) })
+            addView(searchButton(PromoIcon.DOWN, L.t("Coincidencia siguiente")) { stepMatch(1) })
+            addView(searchButton(PromoIcon.CLOSE, L.t("Cerrar búsqueda")) { toggleSearch() })
         }
         return searchBar
     }
@@ -732,7 +733,7 @@ class TextReaderActivity : Activity() {
                 markdownView = false
                 renderContent()
                 Toast.makeText(
-                    this, "Vista de texto crudo para buscar",
+                    this, L.t("Vista de texto crudo para buscar"),
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -824,7 +825,7 @@ class TextReaderActivity : Activity() {
         val options = mutableListOf<Pair<String, () -> Unit>>()
         if (ext in setOf("md", "markdown")) {
             options.add(
-                (if (markdownView) "Ver texto crudo" else "Vista legible (Markdown)") to {
+                (if (markdownView) L.t("Ver texto crudo") else L.t("Vista legible (Markdown)")) to {
                     markdownView = !markdownView
                     renderContent()
                 }
@@ -832,14 +833,14 @@ class TextReaderActivity : Activity() {
         }
         if (!markdownView) {
             options.add(
-                (if (wrapLines) "Ajuste de línea: sí" else "Ajuste de línea: no") to {
+                (if (wrapLines) L.t("Ajuste de línea: sí") else L.t("Ajuste de línea: no")) to {
                     wrapLines = !wrapLines
                     renderContent(keepScroll = true)
                 }
             )
         }
-        options.add("Compartir" to { shareFiles(this, listOf(item)) })
-        options.add("Abrir con otra app" to { openFile(this, item) })
+        options.add(L.t("Compartir") to { shareFiles(this, listOf(item)) })
+        options.add(L.t("Abrir con otra app") to { openFile(this, item) })
         showPlumaMenu(
             title = name,
             fallbackIcon = PromoIcon.DOC,
@@ -888,16 +889,17 @@ class PdfReaderActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PlumaDiagnostics.noteZone("Lector PDF")
+        L.init(this)
+        PlumaDiagnostics.noteZone(L.t("Lector PDF"))
         try {
             onCreateInner()
         } catch (e: Throwable) {
             // v0.2.6: aviso en español en vez de cerrar la app.
-            val safeName = if (::name.isInitialized) name else "Archivo PDF"
+            val safeName = if (::name.isInitialized) name else L.t("Archivo PDF")
             val safePath = if (::path.isInitialized) path else ""
             readerError(
                 safeName,
-                "No se pudo abrir el lector de PDF. Prueba con otra app.",
+                L.t("No se pudo abrir el lector de PDF. Prueba con otra app."),
                 Item(safePath, safeName, false, 0, 0)
             )
         }
@@ -914,10 +916,10 @@ class PdfReaderActivity : Activity() {
             setBackgroundColor(if (pal.dark) Color.rgb(32, 34, 42)
                 else Color.rgb(210, 214, 224))
         }
-        subtitle = TextView(this).apply { text = "Cargando…" }
+        subtitle = TextView(this).apply { text = L.t("Cargando…") }
         root.addView(readerHeader(name, subtitle, listOf(
-            ReaderButton(PromoIcon.DOC, null, "Ir a página") { goToPageDialog() },
-            ReaderButton(PromoIcon.MORE, null, "Más opciones") { showMenu() }
+            ReaderButton(PromoIcon.DOC, null, L.t("Ir a página")) { goToPageDialog() },
+            ReaderButton(PromoIcon.MORE, null, L.t("Más opciones")) { showMenu() }
         )))
         val frame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -944,12 +946,12 @@ class PdfReaderActivity : Activity() {
                     File(path), ParcelFileDescriptor.MODE_READ_ONLY
                 )
                 val pdf = PdfRenderer(fd)
-                if (pdf.pageCount == 0) throw IllegalStateException("sin páginas")
+                if (pdf.pageCount == 0) throw IllegalStateException(L.t("sin páginas"))
                 runOnUiThread {
                     descriptor = fd
                     renderer = pdf
                     val view = PdfPagesView(this, pdf) { page ->
-                        subtitle.text = "Página ${page + 1} de ${pdf.pageCount}"
+                        subtitle.text = L.t("Página {0} de {1}", page + 1, pdf.pageCount)
                         prefs.edit().putInt(pageKey, page).apply()
                     }
                     pagesView = view
@@ -957,11 +959,11 @@ class PdfReaderActivity : Activity() {
                     frame.addView(view)
                     val saved = prefs.getInt(pageKey, 0)
                         .coerceIn(0, pdf.pageCount - 1)
-                    subtitle.text = "Página ${saved + 1} de ${pdf.pageCount}"
+                    subtitle.text = L.t("Página {0} de {1}", saved + 1, pdf.pageCount)
                     if (saved > 0) {
                         view.post { view.scrollToPage(saved) }
                         Toast.makeText(
-                            this, "Continuando en la página ${saved + 1}",
+                            this, L.t("Continuando en la página {0}", saved + 1),
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -970,8 +972,8 @@ class PdfReaderActivity : Activity() {
                 runOnUiThread {
                     readerError(
                         name,
-                        "No se pudo abrir el PDF dentro de Pluma. Puede " +
-                            "tener contraseña o estar dañado.",
+                        L.t("No se pudo abrir el PDF dentro de Pluma. Puede ") +
+                            L.t("tener contraseña o estar dañado."),
                         item
                     )
                 }
@@ -982,33 +984,33 @@ class PdfReaderActivity : Activity() {
     private fun goToPageDialog() {
         val pdf = renderer ?: return
         val input = EditText(this).apply {
-            hint = "Número de página (1 a ${pdf.pageCount})"
+            hint = L.t("Número de página (1 a {0})", pdf.pageCount)
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
         }
         AlertDialog.Builder(this)
-            .setTitle("Ir a la página")
+            .setTitle(L.t("Ir a la página"))
             .setView(input)
-            .setPositiveButton("Ir") { _, _ ->
+            .setPositiveButton(L.t("Ir")) { _, _ ->
                 val page = input.text.toString().toIntOrNull()
                 if (page != null && page in 1..pdf.pageCount) {
                     pagesView?.scrollToPage(page - 1)
                 } else {
                     Toast.makeText(
-                        this, "Escribe un número entre 1 y ${pdf.pageCount}",
+                        this, L.t("Escribe un número entre 1 y {0}", pdf.pageCount),
                         Toast.LENGTH_SHORT
                     ).show()
                 }
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(L.t("Cancelar"), null)
             .show()
     }
 
     private fun showMenu() {
         val options = listOf<Pair<String, () -> Unit>>(
-            "Ir a la página…" to { goToPageDialog() },
-            "Compartir" to { shareFiles(this, listOf(item)) },
-            "Abrir con otra app" to { openFile(this, item) }
+            L.t("Ir a la página…") to { goToPageDialog() },
+            L.t("Compartir") to { shareFiles(this, listOf(item)) },
+            L.t("Abrir con otra app") to { openFile(this, item) }
         )
         showPlumaMenu(
             title = name,

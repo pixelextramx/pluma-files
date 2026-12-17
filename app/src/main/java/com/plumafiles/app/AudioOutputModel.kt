@@ -2,7 +2,7 @@ package com.plumafiles.app
 
 /**
  * Indicador de salida de audio (v0.3.40, pedido de
- * el usuario): qué dispositivo está reproduciendo, bajo el
+ * Kevin): qué dispositivo está reproduciendo, bajo el
  * botón Ecualizador. Reglas puras sin Android: la
  * pantalla traduce AudioDeviceInfo a estos tipos y aquí
  * se elige el que manda y su texto. Sin permisos nuevos:
@@ -26,17 +26,17 @@ object AudioOutputRules {
         )
         val device = order.firstNotNullOfOrNull { kind ->
             devices.firstOrNull { it.kind == kind }
-        } ?: return Output(Kind.SPEAKER, "Altavoz del teléfono")
+        } ?: return Output(Kind.SPEAKER, L.t("Altavoz del teléfono"))
         val name = device.name?.trim()?.takeIf { it.isNotEmpty() }
         val label = when (device.kind) {
             Kind.BLUETOOTH ->
-                if (name != null) "Bluetooth · $name" else "Bluetooth"
-            Kind.WIRED -> "Audífonos con cable"
+                if (name != null) L.t("Bluetooth · {0}", name) else L.t("Bluetooth")
+            Kind.WIRED -> L.t("Audífonos con cable")
             Kind.USB ->
-                if (name != null) "USB · $name" else "Audífonos USB"
-            Kind.HDMI -> "HDMI"
-            Kind.SPEAKER -> "Altavoz del teléfono"
-            Kind.OTHER -> name ?: "Salida de audio"
+                if (name != null) L.t("USB · {0}", name) else L.t("Audífonos USB")
+            Kind.HDMI -> L.t("HDMI")
+            Kind.SPEAKER -> L.t("Altavoz del teléfono")
+            Kind.OTHER -> name ?: L.t("Salida de audio")
         }
         return Output(device.kind, label)
     }

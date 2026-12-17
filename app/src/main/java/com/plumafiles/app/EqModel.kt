@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  * guardado y curva de respuesta. Sin Android de pantalla ni
  * Media3, para poder probarlo en JVM como el resto de piezas
  * puras. El motor que procesa el audio vive en Rust
- * (`eq.rs`); aquí solo van los números que el usuario mueve.
+ * (`eq.rs`); aquí solo van los números que Kevin mueve.
  *
  * Graves/agudos solo refuerzo 0..100 con 0 neutro (como
  * Poweramp, v0.3.27), balance -100..100 y ancho estéreo
@@ -88,7 +88,7 @@ data class EqSettings(
             // Si el ajuste guardado es un preajuste conocido
             // con su preamp viejo exacto, sube a 0 solo.
             // Personalizado no se toca: ese preamp lo puso
-            // el usuario a mano.
+            // Kevin a mano.
             val oldPresetPreamp = mapOf(
                 "Rock" to -2f, "Pop" to -2f, "Jazz" to -2f,
                 "Clásica" to -2f, "Electrónica" to -3f,
@@ -127,14 +127,14 @@ val EQ_BAND_LABELS = listOf(
 /**
  * Preajustes pensados para sacarle jugo sin saturar: el
  * limitador protege picos, pero ningún preajuste baja el
- * preamp como compensación automática (v0.3.36: el usuario oía
+ * preamp como compensación automática (v0.3.36: Kevin oía
  * todo más bajo con el EQ encendido que apagado; los
  * preajustes traían preamp -2/-3 dB y esa era la pérdida).
  * Preamp en 0 en todos: reforzar refuerza, sin bajar el
  * volumen general. Sin normalizador. v0.3.38: refuerzos
  * más suaves que antes (las bandas anchas se apilan y
  * Graves+ subía el RMS +11 dB; el limitador tenía que
- * aplastar la dinámica, el usuario lo oía todo plano).
+ * aplastar la dinámica, Kevin lo oía todo plano).
  */
 val EQ_PRESETS: List<EqSettings> = listOf(
     EqSettings(preset = "Plano"),
@@ -256,7 +256,7 @@ object EqSettingsStore {
  * Curva de respuesta en dB para dibujarla en vivo: misma
  * matemática RBJ que el motor Rust (bandas peaking, extremos
  * y tono como shelf), evaluada a 48 kHz. Así la curva que ve
- * el usuario es la que suena, no un dibujo aproximado.
+ * Kevin es la que suena, no un dibujo aproximado.
  */
 object EqCurve {
     private const val SAMPLE_RATE = 48_000f
@@ -407,7 +407,7 @@ object CrossfadeRules {
     }
 
     fun label(seconds: Int): String =
-        if (sanitize(seconds) == 0) "Apagado" else "${sanitize(seconds)} s"
+        if (sanitize(seconds) == 0) L.t("Apagado") else "${sanitize(seconds)} s"
 }
 
 object CrossfadeStore {
@@ -443,7 +443,7 @@ object PlaybackRecoveryRules {
     /** ¿El orden aleatorio cabe en lo ya cargado?
      *  ExoPlayer exige longitud == items cargados y lanza
      *  IllegalArgumentException si no (causa raíz
-     *  v0.3.28/v0.3.29, diagnóstico real de el usuario: cola de
+     *  v0.3.28/v0.3.29, diagnóstico real de Kevin: cola de
      *  247 con 0 items cargados al abrir). Solo se fija el
      *  orden cuando cabe; si la cola cambió de tamaño, el
      *  orden viejo no se reutiliza. */
@@ -457,16 +457,16 @@ object PlaybackRecoveryRules {
      *  diagnóstico y en el aviso, sin rutas personales. */
     fun causeForCode(errorCode: Int): String = when (errorCode) {
         2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007 ->
-            "no se pudo leer el archivo (código $errorCode)"
+            L.t("no se pudo leer el archivo (código {0})", errorCode)
         3001, 3002, 3003, 3004 ->
-            "el teléfono no pudo decodificar este audio " +
-                "(código $errorCode)"
+            L.t("el teléfono no pudo decodificar este audio ") +
+                L.t("(código {0})", errorCode)
         4001, 4002, 4003, 4004, 4005 ->
-            "el formato del archivo no se pudo interpretar " +
-                "(código $errorCode)"
+            L.t("el formato del archivo no se pudo interpretar ") +
+                L.t("(código {0})", errorCode)
         5001, 5002, 5003, 5004 ->
-            "falló la salida de audio del teléfono " +
-                "(código $errorCode)"
-        else -> "error de reproducción (código $errorCode)"
+            L.t("falló la salida de audio del teléfono ") +
+                L.t("(código {0})", errorCode)
+        else -> L.t("error de reproducción (código {0})", errorCode)
     }
 }

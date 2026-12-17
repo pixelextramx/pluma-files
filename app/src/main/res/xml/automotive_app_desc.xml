@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto (v1.1.0): Pluma Files se ofrece como app
+     de música en el coche. Solo media, sin internet. -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

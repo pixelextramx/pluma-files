@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "PlumaFiles"
+rootProject.name = "PlumaFilesFase0"
 include(":app")
