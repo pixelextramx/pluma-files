@@ -2,7 +2,7 @@
 
 **Browse, light as a feather** 🪶
 
-Version **1.0.4** — open source release under GPL-3.0
+Version **1.0.5** — open source under GPL-3.0
 (with the UnRAR notice).
 
 A fast, lightweight file explorer for Android: about

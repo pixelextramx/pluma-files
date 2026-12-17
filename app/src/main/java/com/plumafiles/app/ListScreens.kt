@@ -260,9 +260,8 @@ internal fun MainActivity.albumsToggleBar(screen: Screen): View {
         })
     }
     val mode = albumsMode(screen.title)
-    if (albumOpen != null && albumOpenCategory == screen.title) {
-        chip("Álbumes", true) { closeAlbum() }
-    }
+    // Una sola pastilla «Álbumes» (v1.0.5): con un álbum
+    // abierto, tocarla regresa a la cuadrícula.
     chip("Álbumes", mode) {
         if (!mode) setAlbumsMode(screen, true)
         else if (albumOpen != null) closeAlbum()

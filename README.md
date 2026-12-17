@@ -2,11 +2,11 @@
 
 **Navega, ligero como una pluma** 🪶
 
-Versión **1.0.4** — lanzamiento de código abierto
+Versión **1.0.5** — código abierto
 bajo GPL-3.0 (con aviso de UnRAR).
 
 Explorador de archivos para Android rápido y ligero: unos
-4.5 MB, sin anuncios, sin cuentas, sin internet y sin
+4.8 MB, sin anuncios, sin cuentas, sin internet y sin
 rastreo. Motor de archivos en **Rust** y pantalla en
 **Kotlin** con vistas, unidos con UniFFI.
 

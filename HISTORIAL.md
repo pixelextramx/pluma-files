@@ -1,4 +1,10 @@
-# Pluma Files — v1.0.4
+# Pluma Files — v1.0.5
+
+**v1.0.5: «Álbumes» ya no se duplica.** En Imágenes y
+Videos, con un álbum abierto salían dos pastillas
+«Álbumes»; queda una sola, que regresa a la cuadrícula
+al tocarla. Sin permisos nuevos. Pruebas: Rust 74/74 y
+Kotlin 314/314.
 
 **v1.0.4: hojas sin brinco y swipe de video invertido.**
 Corrección del autor sobre v1.0.3: al bajar las hojas
