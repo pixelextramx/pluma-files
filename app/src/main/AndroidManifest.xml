@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Explorador de archivos: necesita ver todo el almacenamiento.
+         Sin permiso de internet a propósito: la app no se conecta a nada. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <!-- v0.2.1: para abrir el instalador del sistema cuando el usuario
+         toca un .apk. Solo se usa para ese APK que él toque;
+         Android además pide permitir "instalar apps desconocidas"
+         para Pluma Files la primera vez. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- v0.2.3: reproductor de música en segundo plano. El servicio
+         en primer plano tipo mediaPlayback mantiene la música con
+         la pantalla apagada y pone los controles en la
+         notificación; POST_NOTIFICATIONS (Android 13+) solo sirve
+         para mostrar esa notificación y se pide en contexto al
+         reproducir la primera canción. Sin internet. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:name=".PlumaApp"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="Pluma Files"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Reproductor de video interno (v0.2.0, ExoPlayer/Media3).
+             No exportado: solo se entra desde Pluma Files. -->
+        <activity
+            android:name=".PlayerActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false" />
+
+        <!-- Reproductor de música interno (v0.2.3, ExoPlayer/Media3).
+             No exportado: solo se entra desde Pluma Files o su
+             notificación. -->
+        <activity
+            android:name=".MusicActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:launchMode="singleTop" />
+
+        <!-- Ecualizador de música con motor propio en Rust
+             (v0.3.26). No exportado: solo se entra desde el
+             reproductor de música. -->
+        <activity
+            android:name=".EqualizerActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false" />
+
+        <!-- Lector interno de texto/código (v0.2.4, motor Rust)
+             y de PDF (PdfRenderer de Android). No exportados:
+             solo se entra desde Pluma Files. Solo lectura. -->
+        <activity
+            android:name=".TextReaderActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false" />
+
+        <activity
+            android:name=".PdfReaderActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false" />
+
+        <!-- Lector Office interno (v0.3.15): Word, Excel y
+             PowerPoint modernos con parser propio en Rust.
+             No exportado: solo se entra desde Pluma Files.
+             Solo lectura. -->
+        <activity
+            android:name=".OfficeReaderActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false" />
+
+        <!-- Visor de imágenes completo (v0.2.8): pantalla
+             completa, deslizar entre fotos, zoom, EXIF.
+             No exportado: solo se entra desde Pluma Files. -->
+        <activity
+            android:name=".ImageViewerActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false" />
+
+        <!-- Editor de imágenes (v0.2.9): recorte, pluma,
+             difuminar/pixelar; guarda siempre una copia nueva.
+             No exportado: solo se entra desde Pluma Files. -->
+        <activity
+            android:name=".ImageEditorActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false" />
+
+        <!-- Música en segundo plano (v0.2.3): servicio en primer
+             plano tipo mediaPlayback con MediaSession y controles
+             en la notificación. No exportado. -->
+        <service
+            android:name=".MusicService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Sirve archivos a otras apps al compartir/abrir, con URIs
+             content:// seguras y permiso temporal por intent.
+             No exportado: nadie entra sin que Pluma Files lo conceda. -->
+        <provider
+            android:name=".PlumaProvider"
+            android:authorities="com.plumafiles.app.provider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

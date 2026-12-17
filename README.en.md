@@ -1,0 +1,74 @@
+# Pluma Files
+
+**Browse, light as a feather** 🪶
+
+Version **1.0.4** — open source release under GPL-3.0
+(with the UnRAR notice).
+
+A fast, lightweight file explorer for Android: about
+4.8 MB, no ads, no accounts, no internet and no
+tracking. File engine in **Rust**, UI in **Kotlin**
+views, bridged with UniFFI.
+
+[Leer en español](README.md)
+
+![Pluma Files](docs/pluma-promo-principal.webp)
+
+## Features
+
+- **Full explorer:** instant categories (Images, Videos,
+  Audio, Documents, Downloads, APK), folder albums,
+  favorites on the home screen, Recents, Large files,
+  trash with undo, local and whole-phone search,
+  multi-select, copy, move, rename, share and
+  pull-to-refresh. Lists remember where you were.
+- **Archives as folders:** ZIP, RAR and 7z, including
+  password-protected ones (ZipCrypto, AES, encrypted
+  file names). Extract here or to a new folder, create
+  ZIP choosing the destination, free-space warning
+  before starting.
+- **Music:** FLAC, MP3, AAC, OGG/Opus and WAV with its
+  own player, background playback, synced lyrics
+  (embedded or `.lrc`) cleaned of technical tags,
+  queue, cover flip with track data, crossfade between
+  songs, audio output indicator and a **Rust DSP
+  equalizer**: 10 bands, preamp, bass/treble, balance,
+  stereo width, 11 presets and a lookahead peak
+  limiter that does not flatten the dynamics.
+- **Video:** MKV, MP4, WebM and more with ExoPlayer,
+  transparent controls, subtitles, audio tracks,
+  double-tap ±10 s, swipe for previous/next and 2× by
+  holding the edge.
+- **Readers:** text and code with highlighting (Rust
+  engine), PDF with pinch zoom and a homegrown Rust
+  Office reader for Word, Excel and PowerPoint in a
+  page-fitted print view, with styled tables.
+- **Images:** viewer with zoom, animated GIF, ICO,
+  editor with crop, pen, blur and pixelate saving a
+  new copy.
+- **Extras:** duplicates with SHA-256, storage map,
+  exportable backup of favorites and settings,
+  configurable hidden files and a shareable crash
+  diagnostic without personal paths.
+
+## Requirements
+
+- Android 11 or newer (minSdk 30), arm64 processor.
+- "All files access" permission to browse storage.
+  Android still protects other apps' `Android/data`
+  and `Android/obb`.
+
+## Building
+
+Open the project in Android Studio and build the debug
+variant: the prebuilt Rust engine (`libpluma_core.so`)
+is included, so Rust is not required. To rebuild the
+engine, run `./build-rust.sh` with the Android NDK and
+the `aarch64-linux-android` Rust target installed.
+
+## License
+
+GPL-3.0, see [LICENSE](LICENSE). Third-party notices,
+including the UnRAR restriction (Pluma only reads and
+extracts RAR, it never creates it), are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,42 @@
+[package]
+name = "pluma-core"
+version = "0.1.4"
+edition = "2021"
+description = "Motor Rust de Pluma Files (listar, escanear, papelera, ZIP/RAR/7z)"
+license = "GPL-3.0-only"
+
+[lib]
+name = "pluma_core"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+# v0.3.18 (punto 9): el generador del puente solo se compila
+# pidiendo la feature «bindgen»; el motor de la app ya no
+# arrastra la feature cli de UniFFI.
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "=0.33.0"
+unrar = "0.5.8"
+zip = { version = "9.9.0", default-features = false, features = ["deflate", "aes-crypto"] }
+# 7z (v0.3.0): sevenz-rust2 (Apache-2.0), Rust puro. Solo AES-256
+# para contraseñas; sin bzip2/ppmd/zstd (raros en 7z y con peso o
+# código C): un 7z con esos métodos avisa claro en español.
+# Sin "compress": Pluma lee/extrae 7z, no lo crea (como RAR).
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["aes256"] }
+
+[dev-dependencies]
+# Solo para generar 7z de prueba en tests (con y sin contraseña);
+# no entra en la APK.
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["aes256", "compress"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,1319 @@
+package com.plumafiles.app
+
+/**
+ * Primeras pruebas Kotlin de Pluma Files (v0.3.3, punto 3 de la
+ * auditoría). Corren en JVM, sin teléfono ni emulador:
+ *
+ *     ./run-kotlin-tests.sh
+ *
+ * Cubren la frontera Kotlin↔Rust (RustSafe), las etiquetas de
+ * accesibilidad, el tiempo relativo, el ancla de scroll, la
+ * entrega de listas en memoria y el catálogo de categorías
+ * (v0.3.4: conteos, pestañas, álbumes y orden;
+ * v0.3.5: duplicados y mapa de espacio). Sin framework de pruebas para
+ * no agregar dependencias: un main() que falla con código != 0
+ * si algo se rompe.
+ */
+private var passed = 0
+private var failed = 0
+
+private fun check(name: String, cond: Boolean, detail: String = "") {
+    if (cond) {
+        passed++
+        println("  ✓ $name")
+    } else {
+        failed++
+        println("  ✗ $name $detail")
+    }
+}
+
+private fun <T> eq(name: String, got: T, want: T) =
+    check(name, got == want, "(obtuvo=$got, esperaba=$want)")
+
+fun main() {
+    println("RustSafe — frontera Kotlin↔Rust")
+    eq("UInt normal", RustSafe.count(42u), 42L)
+    eq("UInt máximo", RustSafe.count(UInt.MAX_VALUE), 4294967295L)
+    eq("ULong normal", RustSafe.count(123456789uL), 123456789L)
+    eq("ULong gigante se topa, no se vuelve negativo",
+        RustSafe.count(ULong.MAX_VALUE), Long.MAX_VALUE)
+    eq("int UInt normal", RustSafe.int(7u), 7)
+    eq("int UInt gigante se topa", RustSafe.int(UInt.MAX_VALUE), Int.MAX_VALUE)
+    eq("int ULong gigante se topa", RustSafe.int(ULong.MAX_VALUE), Int.MAX_VALUE)
+    // El bug de v0.2.4: formatear un UInt cerraba la app porque
+    // UInt no es Number de Java. formatCount debe dar texto.
+    check("formatCount UInt no truena y separa miles",
+        RustSafe.formatCount(30457u).replace(Regex("[^0-9]"), "") == "30457",
+        "(obtuvo=${RustSafe.formatCount(30457u)})")
+    check("formatCount ULong gigante no truena",
+        RustSafe.formatCount(ULong.MAX_VALUE).isNotEmpty())
+
+    println("Accesibilidad — etiquetas en español")
+    eq("volver", a11yLabelFor("←"), "Volver")
+    eq("cerrar", a11yLabelFor("✕"), "Cerrar")
+    eq("cuadrícula", a11yLabelFor("▦"), "Ver en cuadrícula")
+    eq("ordenar", a11yLabelFor("⇅"), "Ordenar")
+    eq("texto plano intacto", a11yLabelFor("Comprimir"), "Comprimir")
+    // v0.3.16: sin emoticones como iconos de acción; cada
+    // categoría y tipo de archivo usa un icono dibujado.
+    check("categorías con icono dibujado",
+        CATEGORIES.all { it.icon.name.isNotEmpty() })
+    eq("carpeta icono dibujado",
+        iconFor(Item("/x", "Carpeta", true, 0, 0)).first, PromoIcon.FOLDER)
+    eq("excel icono tabla",
+        iconFor(Item("/x/a.xlsx", "a.xlsx", false, 0, 0)).first, PromoIcon.TABLE)
+    eq("powerpoint icono presentación",
+        iconFor(Item("/x/a.pptx", "a.pptx", false, 0, 0)).first,
+        PromoIcon.PRESENTATION)
+
+    println("Tiempo relativo")
+    val now = 1_767_000_000_000L // instante fijo de referencia
+    eq("sin fecha", relativeTime(0, now), null)
+    eq("recién", relativeTime(now - 30_000, now), "recién")
+    eq("futuro cuenta como recién", relativeTime(now + 60_000, now), "recién")
+    eq("minutos", relativeTime(now - 5 * 60_000, now), "hace 5 min")
+    eq("una hora", relativeTime(now - 61 * 60_000, now), "hace 1 hora")
+    eq("horas", relativeTime(now - 5 * 3_600_000, now), "hace 5 horas")
+    check("viejo da fecha corta",
+        relativeTime(now - 30L * 24 * 3_600_000, now)
+            ?.matches(Regex("\\d+ \\w+ \\d{4}")) == true,
+        "(obtuvo=${relativeTime(now - 30L * 24 * 3_600_000, now)})")
+
+    println("Ancla de scroll")
+    val paths = (0 until 200).map { "/f/$it.jpg" }
+    val anchor = makeScrollAnchor(paths, 100, -12, grid = true)
+    eq("ancla guarda ruta", anchor.path, "/f/100.jpg")
+    eq("sin cambios restaura igual", resolveAnchorIndex(anchor, paths), 100)
+    val withNew = listOf("/f/nuevo1.jpg", "/f/nuevo2.jpg") + paths
+    eq("archivos nuevos arriba: sigue a su archivo",
+        resolveAnchorIndex(anchor, withNew), 102)
+    val deleted = paths.filter { it != "/f/100.jpg" }
+    eq("ancla borrada cae al siguiente",
+        deleted[resolveAnchorIndex(anchor, deleted)], "/f/101.jpg")
+    val deletedMany = paths.filter {
+        it !in setOf("/f/99.jpg", "/f/100.jpg", "/f/101.jpg")
+    }
+    eq("varios borrados cae al vecino más cercano",
+        deletedMany[resolveAnchorIndex(anchor, deletedMany)], "/f/102.jpg")
+    eq("lista vacía", resolveAnchorIndex(anchor, emptyList()), 0)
+    eq("ancla de lista vacía",
+        makeScrollAnchor(emptyList(), 0, 0, false).path, null)
+    eq("índice fuera de rango se acota",
+        makeScrollAnchor(paths, 9999, 0, false).path, "/f/199.jpg")
+    check("ventana acotada a 121 rutas", anchor.window.size <= 121)
+
+    println("Entrega de listas en memoria")
+    val bigPaths = (0 until 30457).map { "/storage/emulated/0/DCIM/$it.jpg" }
+    val bigNames = (0 until 30457).map { "$it.jpg" }
+    ListHandoff.put("images", bigPaths, bigNames)
+    val taken = ListHandoff.take("images")
+    check("lista de 30 mil viaja en memoria, no en Intent",
+        taken != null && taken.first.size == 30457 &&
+            taken.first.last() == bigPaths.last())
+    eq("clave inexistente", ListHandoff.take("no-existe"), null)
+
+    println("Tamaños legibles")
+    eq("bytes", humanSize(512), "512 B")
+    eq("KB", humanSize(2048), "2.0 KB")
+    eq("MB", humanSize(4_628_512), "4.4 MB")
+
+    println("Catálogo — listas y conteos (v0.3.4)")
+    val root = "/storage/emulated/0"
+    fun item(path: String, size: Long = 10, ms: Long = 0, dir: Boolean = false) =
+        Item(path, path.substringAfterLast('/'), dir, size, ms)
+    val cache = listOf(
+        item("$root/DCIM/Camera/a.jpg", ms = 300),
+        item("$root/DCIM/Camera/b.jpg", ms = 200),
+        item("$root/Pictures/.thumbnails/c.jpg", ms = 400),
+        item("$root/Download/d.apk", ms = 100),
+        item("$root/Download/sub/e.apk", ms = 100),
+        item("$root/Music/f.flac", ms = 100)
+    )
+    val imgCat = CATEGORIES.first { it.title == "Imágenes" }
+    val dlCat = CATEGORIES.first { it.title == "Descargas" }
+    eq("conteo imágenes excluye .thumbnails",
+        Catalog.scanCount(imgCat, cache, root), 2)
+    eq("lista imágenes excluye .thumbnails",
+        Catalog.scanCategoryList(imgCat, cache, root).size, 2)
+    eq("descargas solo archivos directos",
+        Catalog.scanCount(dlCat, cache, root), 1)
+    check("isThumbnail detecta segmento",
+        Catalog.isThumbnail(cache[2]) && !Catalog.isThumbnail(cache[0]))
+    eq("seis categorías en orden",
+        CATEGORIES.map { it.title },
+        listOf("Imágenes", "Videos", "Audio", "Documentos", "Descargas", "APK"))
+    val tabs = Catalog.folderTabs(cache.filter { it.extension == "jpg" }, root)
+    eq("pestañas agrupan por carpeta", tabs.map { it.label to it.count },
+        listOf("Camera" to 2, ".thumbnails" to 1))
+    val dupTabs = Catalog.folderTabs(listOf(
+        item("$root/WhatsApp/Media/Download/x.jpg"),
+        item("$root/Telegram/Download/y.jpg"),
+        item("$root/Download/z.jpg")
+    ), root)
+    check("carpetas homónimas se distinguen sin ruta completa",
+        dupTabs.map { it.label }.toSet().size == 3 &&
+            dupTabs.none { it.label.contains(root) },
+        "(obtuvo=${dupTabs.map { it.label }})")
+    val albums = Catalog.computeAlbums(
+        "Imágenes", cache.filter { it.extension == "jpg" },
+        setOf("$root/DCIM/Camera/a.jpg"), "__todas__", "__favoritos__", root
+    )
+    eq("álbum Todas primero con total", albums.first().label to albums.first().count,
+        "Todas" to 3)
+    eq("álbum Favoritos segundo", albums[1].label to albums[1].count,
+        "Favoritos" to 1)
+    eq("portada Todas es la más reciente", albums.first().cover.name, "c.jpg")
+    eq("álbumes vacío sin archivos",
+        Catalog.computeAlbums("Videos", emptyList(), emptySet(), "a", "f", root).size, 0)
+    check("tarjeta de álbum de imágenes sin botón play",
+        !Catalog.albumShowsPlay("Imágenes"))
+    check("tarjeta de álbum de videos con botón play",
+        Catalog.albumShowsPlay("Videos"))
+    check("datos de tarjeta de álbum completos",
+        albums.all { it.label.isNotBlank() && it.count > 0 &&
+            it.cover.path.isNotBlank() })
+    val unsorted = listOf(
+        item("$root/b.txt", size = 5, ms = 10),
+        item("$root/A.txt", size = 50, ms = 1),
+        item("$root/carpeta", dir = true)
+    )
+    eq("orden por nombre, carpeta primero",
+        Catalog.sorted(unsorted, 0).map { it.name },
+        listOf("carpeta", "A.txt", "b.txt"))
+    eq("orden por fecha",
+        Catalog.sorted(unsorted, 1).map { it.name },
+        listOf("carpeta", "b.txt", "A.txt"))
+    eq("orden por tamaño",
+        Catalog.sorted(unsorted, 2).map { it.name },
+        listOf("carpeta", "A.txt", "b.txt"))
+    eq("latestOf elige el más reciente",
+        Catalog.latestOf(cache).name, "c.jpg")
+
+
+    println("Duplicados y mapa de espacio (v0.3.5)")
+    val dupGroup = DuplicateUiGroup(100, listOf(
+        item("$root/DCIM/Camera/foto.jpg"),
+        item("$root/Download/copia.jpg"),
+        item("$root/Pictures/otra.jpg")
+    ))
+    val dupGroup2 = DuplicateUiGroup(50, listOf(
+        item("$root/a.bin"), item("$root/b.bin")
+    ))
+    eq("recuperable del grupo", dupGroup.recoverableBytes, 200L)
+    eq("carpeta relativa sin ruta completa",
+        duplicateFolderLabel("$root/DCIM/Camera/foto.jpg", root), "DCIM/Camera")
+    eq("carpeta raíz es Interno",
+        duplicateFolderLabel("$root/suelto.txt", root), "Interno")
+    eq("bytes marcados",
+        duplicateSelectedBytes(listOf(dupGroup, dupGroup2),
+            setOf("$root/Download/copia.jpg", "$root/a.bin")), 150L)
+    check("marcar la última copia avisa",
+        duplicateWouldSelectAll(dupGroup,
+            setOf("$root/DCIM/Camera/foto.jpg", "$root/Download/copia.jpg"),
+            "$root/Pictures/otra.jpg"))
+    check("marcar una de varias no avisa",
+        !duplicateWouldSelectAll(dupGroup, emptySet(),
+            "$root/Download/copia.jpg"))
+    eq("grupo totalmente marcado detectado",
+        duplicateGroupsFullySelected(listOf(dupGroup, dupGroup2),
+            setOf("$root/a.bin", "$root/b.bin")).size, 1)
+    eq("al quitar copias quedan grupos válidos",
+        duplicateGroupsWithout(listOf(dupGroup, dupGroup2),
+            setOf("$root/Download/copia.jpg", "$root/a.bin"))
+            .map { it.files.size }, listOf(2))
+    eq("porcentaje mitad", spacePercentText(50, 100), "50 %")
+    eq("porcentaje chico", spacePercentText(1, 100), "1.0 %")
+    eq("porcentaje mínimo", spacePercentText(1, 10000), "<0.1 %")
+    eq("porcentaje sin total", spacePercentText(10, 0), "0 %")
+    check("fracción de barra acotada",
+        spaceFraction(200, 100) == 1f && spaceFraction(25, 100) == 0.25f)
+
+    println("Diagnóstico compartible (v0.3.10)")
+    val diag = formatPlumaDiagnostic(
+        "progreso del reproductor",
+        IllegalStateException("pista de prueba"),
+        "0.3.10", "2026-12-15 18:05"
+    )
+    check("diagnóstico dice versión y sección",
+        diag.contains("Pluma Files 0.3.10") &&
+            diag.contains("Sección: progreso del reproductor"))
+    check("diagnóstico dice tipo y mensaje del error",
+        diag.contains("IllegalStateException: pista de prueba"))
+    check("diagnóstico sin mensaje no truena",
+        formatPlumaDiagnostic("iconos", RuntimeException(), "0.3.10", "x")
+            .contains("sin mensaje"))
+
+    println("Progreso — pulgar completo en los extremos (v0.3.12)")
+    // Cuenta de píxeles: padding interno >= radio + anillo, y
+    // el borde del pulgar en 0% (padding - radio) queda dentro
+    // de la vista con respiro, en densidades reales de teléfono.
+    for (density in listOf(1f, 2f, 2.625f, 3f, 3.5f)) {
+        val padding = promoSeekBarPaddingPx(density)
+        val radius = promoSeekBarThumbRadiusPx(density)
+        val ring = kotlin.math.ceil(
+            PROMO_THUMB_STROKE_DP * density
+        ).toInt()
+        check(
+            "padding >= radio + anillo (densidad $density)",
+            padding >= radius + ring,
+            "(padding=$padding radio=$radius anillo=$ring)"
+        )
+        check(
+            "borde del pulgar dentro de la vista (densidad $density)",
+            padding - radius >= ring,
+            "(borde=${padding - radius} anillo=$ring)"
+        )
+    }
+    eq("padding a densidad 3 es 45 px", promoSeekBarPaddingPx(3f), 45)
+    eq("radio a densidad 3 es 33 px", promoSeekBarThumbRadiusPx(3f), 33)
+
+    println("Lírica y datos de canción (v0.3.12)")
+    eq("ruta .lrc hermana", lrcPathFor("/Music/a/b.flac"),
+        "/Music/a/b.lrc")
+    val lrc = parseLrc(
+        "[ti:Prueba]\n[ar:Alguien]\n[offset:+500]\n" +
+            "[00:01.50]Primera línea\n[00:05.00][00:20.00]Estribillo\n" +
+            "[00:10.25]Segunda línea\n"
+    )
+    check("LRC sincronizado con 4 líneas",
+        lrc.synced && lrc.lines.size == 4)
+    eq("LRC primera con offset", lrc.lines[0].timeMs, 2000L)
+    eq("LRC ordenado por tiempo", lrc.lines[1].text, "Estribillo")
+    eq("LRC marca repetida", lrc.lines[3].timeMs, 20500L)
+    eq("línea actual antes de empezar",
+        currentLyricIndex(lrc.lines, 1000), -1)
+    eq("línea actual en curso",
+        currentLyricIndex(lrc.lines, 6000), 1)
+    eq("línea actual al final",
+        currentLyricIndex(lrc.lines, 99999), 3)
+    val plain = parseEmbeddedLyrics("Uno\n\nDos\nTres")
+    check("letra plana sin tiempos",
+        !plain.synced && plain.lines.size == 3)
+    val embeddedLrc = parseEmbeddedLyrics("[00:02.00]Hola\n[00:04.00]Adiós")
+    check("letra incrustada con tiempos se sincroniza",
+        embeddedLrc.synced && embeddedLrc.lines[1].timeMs == 4000L)
+    check("letra vacía no inventa",
+        parseEmbeddedLyrics("  ").isEmpty)
+    // SYLT: UTF-8, idioma spa, tiempo en ms, descripción vacía.
+    val syltData = byteArrayOf(3) + "spa".toByteArray() +
+        byteArrayOf(2, 1, 0) +
+        "Hola".toByteArray() + byteArrayOf(0, 0, 0, 0x07, 0xD0.toByte()) +
+        "Adiós".toByteArray(Charsets.UTF_8) +
+        byteArrayOf(0, 0, 0, 0x0F, 0xA0.toByte())
+    val sylt = parseSylt(syltData)
+    check("SYLT sincronizado", sylt.synced && sylt.lines.size == 2)
+    eq("SYLT primer tiempo", sylt.lines[0].timeMs, 2000L)
+    eq("SYLT segundo texto", sylt.lines[1].text, "Adiós")
+
+    println("Lírica mejorada por palabra (v0.3.13)")
+    // Ejemplos reales de las capturas del autor: marcas por
+    // palabra/sílaba y prefijo de voz en sus FLAC.
+    val enhanced = parseEmbeddedLyrics(
+        "v1: <01:41.452>It <01:41.816>might " +
+            "<01:42.221>not <01:42.423>be " +
+            "<01:43.369>the <01:43.637>right " +
+            "<01:44.255>time<01:44.851>\n" +
+            "v1: <01:45.317>But <01:45.723>there's " +
+            "<01:46.040>something <01:46.662>about " +
+            "<01:47.541>us <01:48.108>I've " +
+            "<01:48.370>got <01:48.655>to " +
+            "<01:48.977>do<01:49.733>"
+    )
+    check("letra mejorada incrustada se sincroniza",
+        enhanced.synced && enhanced.lines.size == 2)
+    eq("sin prefijo v1 ni marcas visibles",
+        enhanced.lines[0].text, "It might not be the right time")
+    eq("línea toma el primer tiempo de palabra",
+        enhanced.lines[0].timeMs, 101452L)
+    eq("palabras con tiempo por línea",
+        enhanced.lines[0].words.size, 7)
+    eq("primera palabra y su tramo",
+        enhanced.lines[0].text.substring(
+            enhanced.lines[0].words[0].start,
+            enhanced.lines[0].words[0].end
+        ), "It")
+    eq("última palabra y su tiempo",
+        enhanced.lines[0].words[6].timeMs, 104255L)
+    eq("segunda línea limpia",
+        enhanced.lines[1].text,
+        "But there's something about us I've got to do")
+    eq("palabra actual antes de la línea",
+        currentLyricWordIndex(enhanced.lines[0], 101000), -1)
+    eq("palabra actual al ritmo",
+        currentLyricWordIndex(enhanced.lines[0], 102500), 3)
+    eq("palabra actual al final de la línea",
+        currentLyricWordIndex(enhanced.lines[0], 200000), 6)
+    // Sílabas partidas sin espacios: se juntan al limpiar.
+    val syllables = parseEmbeddedLyrics(
+        "<00:18.215>Ça <00:18.421>y <00:18.436>est " +
+            "<00:18.68>nou<00:18.715>v<00:18.799>el " +
+            "<00:18.966>EP"
+    )
+    eq("sílabas partidas se juntan",
+        syllables.lines[0].text, "Ça y est nouvel EP")
+    eq("fracción de 2 dígitos en marca de palabra",
+        syllables.lines[0].words[3].timeMs, 18680L)
+    eq("tramo de sílaba partida",
+        syllables.lines[0].text.substring(
+            syllables.lines[0].words[4].start,
+            syllables.lines[0].words[4].end
+        ), "v")
+    // .lrc mejorado: marca de línea + v2: + palabras.
+    val enhancedLrc = parseLrc(
+        "[00:26.49]v2: <00:26.491>I <00:26.707>didn't " +
+            "<00:27.221>want <00:27.640>to " +
+            "<00:27.892>be <00:28.137>the " +
+            "<00:28.404>one <00:28.648>to " +
+            "<00:28.898>for<00:29.200>get<00:30.411>"
+    )
+    eq("LRC mejorado sin v2 ni marcas",
+        enhancedLrc.lines[0].text,
+        "I didn't want to be the one to forget")
+    eq("LRC mejorado tiempo de línea del corchete",
+        enhancedLrc.lines[0].timeMs, 26490L)
+    eq("LRC mejorado palabras",
+        enhancedLrc.lines[0].words.size, 10)
+    // Letra plana con prefijo de voz: fuera el prefijo.
+    val plainVoice = parseEmbeddedLyrics("v1: Hola\nv2: Adiós")
+    check("plana con v1/v2 sin prefijos",
+        !plainVoice.synced &&
+            plainVoice.lines[0].text == "Hola" &&
+            plainVoice.lines[1].text == "Adiós")
+    println("Aviso falso de letra (v0.3.14)")
+    // Regresión de la captura del autor: Instant Crush sí
+    // trae letra (primera línea a los 26 s) y a 0:01 aún
+    // no hay línea actual, pero no debe avisar sin letra.
+    val instantCrush = parseEmbeddedLyrics(
+        "v1: <00:26.491>I <00:26.707>didn't " +
+            "<00:27.221>want <00:27.640>to " +
+            "<00:27.892>be <00:28.137>the " +
+            "<00:28.404>one <00:28.648>to " +
+            "<00:28.898>for<00:29.200>get<00:30.411>"
+    )
+    eq("primera línea aún no empieza a 0:01",
+        currentLyricIndex(instantCrush.lines, 1000), -1)
+    check("con letra aunque no empiece: FOUND",
+        lyricsAvailability(
+            !instantCrush.isEmpty, metadataReady = true
+        ) == LyricsAvailability.FOUND)
+    check("con letra aunque no empiece: sin aviso",
+        !shouldWarnNoLyrics(
+            !instantCrush.isEmpty, metadataReady = true
+        ))
+    check("etiquetas aún sin leer: PENDING, sin aviso",
+        lyricsAvailability(
+            hasLyrics = false, metadataReady = false
+        ) == LyricsAvailability.PENDING &&
+            !shouldWarnNoLyrics(
+                hasLyrics = false, metadataReady = false
+            ))
+    check("etiquetas leídas y sin letra: sí avisa",
+        lyricsAvailability(
+            hasLyrics = false, metadataReady = true
+        ) == LyricsAvailability.MISSING &&
+            shouldWarnNoLyrics(
+                hasLyrics = false, metadataReady = true
+            ))
+    check("letra de .lrc antes de metadatos: FOUND",
+        lyricsAvailability(
+            hasLyrics = true, metadataReady = false
+        ) == LyricsAvailability.FOUND)
+    println("Metadatos y romanización en letra (v0.3.19)")
+    // Capturas del autor: encabezado LRC visible como letra
+    // plana incrustada (Hammerhead / Telephone Line).
+    val hammerhead = parseEmbeddedLyrics(
+        "[ti:Hammerhead]\n" +
+            "[ar:Flotsam And Jetsam, Flotsam & Jetsam]\n" +
+            "[by:Mornye (source: LRCLIB)]\n" +
+            "Hello, how are you? Ready tonight?\n" +
+            "I'm here to show you."
+    )
+    check("encabezado LRC fuera de la letra plana",
+        !hammerhead.synced && hammerhead.lines.size == 2 &&
+            hammerhead.lines[0].text ==
+            "Hello, how are you? Ready tonight?")
+    val telephone = parseEmbeddedLyrics(
+        "[ti:Telephone Line]\n[ar:Electric Light Orchestra]\n" +
+            "[by:Mornye (source: lrc.red)]\n[al:A New World Record]\n" +
+            "[length:04:38]\n[re:Pluma]\n[ve:1.0]\n" +
+            "Hello, how are you?\nHave you been alright"
+    )
+    check("todas las etiquetas de metadatos fuera",
+        telephone.lines.size == 2 &&
+            telephone.lines[1].text == "Have you been alright")
+    // Captura del autor: romanización alternada con la línea
+    // limpia sincronizada (Golden). No duplica ni sale cruda.
+    val golden = parseEmbeddedLyrics(
+        "[x-romanized-words:26153:How to believe]\n" +
+            "<00:26.153>How <00:26.500>to <00:26.800>believe\n" +
+            "[x-romanized-words:28034:I was the queen that " +
+            "I'm meant to be]\n" +
+            "<00:28.034>I <00:28.300>was <00:28.600>the " +
+            "<00:28.900>queen <00:29.200>that <00:29.500>I'm " +
+            "<00:29.800>meant <00:30.100>to <00:30.400>be\n" +
+            "[x-romanized-words:30793:I lived two lives]\n" +
+            "<00:30.793>I <00:31.100>lived <00:31.400>two " +
+            "<00:31.700>lives"
+    )
+    check("romanización no duplica la línea limpia",
+        golden.synced && golden.lines.size == 3 &&
+            golden.lines.none { it.text.contains("x-romanized") })
+    eq("línea limpia conserva su tiempo",
+        golden.lines[1].timeMs, 28034L)
+    eq("línea limpia conserva palabras",
+        golden.lines[1].text,
+        "I was the queen that I'm meant to be")
+    // Solo romanizada: texto limpio con su tiempo en ms.
+    val onlyRomanized = parseEmbeddedLyrics(
+        "[ti:Golden]\n" +
+            "[x-romanized-words:26153:How to believe]\n" +
+            "[x-translation:28034:I was the queen]"
+    )
+    check("solo romanizada se muestra limpia y sincronizada",
+        onlyRomanized.synced && onlyRomanized.lines.size == 2 &&
+            onlyRomanized.lines[0].text == "How to believe" &&
+            onlyRomanized.lines[0].timeMs == 26153L &&
+            onlyRomanized.lines[1].timeMs == 28034L)
+    // Romanizada junto a letra plana equivalente: sin duplicar.
+    val romanizedPlain = parseEmbeddedLyrics(
+        "[x-romanized-words:26153:How to believe]\n" +
+            "How to believe\nI lived two lives"
+    )
+    check("romanizada no duplica la plana equivalente",
+        !romanizedPlain.synced &&
+            romanizedPlain.lines.size == 2 &&
+            romanizedPlain.lines[0].text == "How to believe")
+    // Offset aplicado también a la romanizada y a la línea.
+    val offsetRomanized = parseLrc(
+        "[offset:-500]\n[x-romanized-words:26153:How to believe]"
+    )
+    eq("offset se aplica a la romanizada",
+        offsetRomanized.lines[0].timeMs, 25653L)
+    val offsetHeader = parseLrc(
+        "[ti:Prueba][ar:Alguien][offset:+250]\n" +
+            "[00:01.00]Hola"
+    )
+    check("metadatos pegados en una línea fuera",
+        offsetHeader.lines.size == 1 &&
+            offsetHeader.lines[0].timeMs == 1250L &&
+            offsetHeader.lines[0].text == "Hola")
+    // Corchete legítimo de la letra: se conserva tal cual.
+    val legitBracket = parseEmbeddedLyrics(
+        "[Puente]\nCantamos [x2] otra vez\n" +
+            "[00:03.00][Coro] Todos juntos"
+    )
+    check("corchete legítimo no se come",
+        legitBracket.synced &&
+            legitBracket.lines[0].text == "[Coro] Todos juntos")
+    val legitPlain = parseEmbeddedLyrics(
+        "[Intro]\n[Coro] Cantamos [x2]"
+    )
+    check("corchete legítimo en plana se conserva",
+        legitPlain.lines.size == 2 &&
+            legitPlain.lines[0].text == "[Intro]" &&
+            legitPlain.lines[1].text == "[Coro] Cantamos [x2]")
+    println("Limpieza general de marcas en letra (v0.3.28)")
+    // Captura del autor: coros de fondo visibles como [bg: ...].
+    val bgChoir = parseEmbeddedLyrics(
+        "[bg: Ooh]\n" +
+            "[background: Ah ah] Cantamos\n" +
+            "[coro: Todos juntos]\n" +
+            "bg: Ooh ooh\n" +
+            "[Coro] Todos juntos [x2]"
+    )
+    check("fondo [bg:] fuera, queda el texto cantado",
+        bgChoir.lines.none { it.text.contains("bg:") } &&
+            bgChoir.lines[0].text == "Ooh" &&
+            bgChoir.lines[1].text == "Ah ah Cantamos" &&
+            bgChoir.lines[2].text == "Todos juntos" &&
+            bgChoir.lines[3].text == "Ooh ooh" &&
+            bgChoir.lines[4].text == "[Coro] Todos juntos [x2]")
+    // Auditoría: ninguna marca técnica de las capturas sale.
+    val allMarks = parseEmbeddedLyrics(
+        "[ti:Golden][ar:Alguien][by:Mornye]\n" +
+            "[00:26.15]v1: <00:26.153>How <00:26.500>to believe\n" +
+            "[x-romanized-words:28034:I was the queen]\n" +
+            "<00:28.034>I <00:28.300>was the queen\n" +
+            "[00:30.00][bg: Ooh] <i>sing</i> &amp; dance<br>\n" +
+            "[00:32.00][speaker: Ella] Hola [nota: suave] mundo"
+    )
+    check("ninguna marca técnica visible",
+        allMarks.lines.none { line ->
+            listOf("[ti:", "[ar:", "[by:", "v1:", "x-romanized",
+                "[bg:", "<00:", "[00:", "<i>", "</i>", "<br>",
+                "&amp;", "[speaker:", "[nota:")
+                .any { line.text.contains(it) }
+        } && allMarks.lines.any { it.text == "Ooh sing & dance" } &&
+            allMarks.lines.any { it.text == "Ella Hola suave mundo" })
+    val bgTimed = parseLrc("[00:05.00][bg: Ooh]\n[00:07.00]Hola")
+    check("fondo con tiempo conserva tiempo y texto limpio",
+        bgTimed.synced && bgTimed.lines[0].timeMs == 5000L &&
+            bgTimed.lines[0].text == "Ooh")
+    println("Letra codificada en Base64 (v0.3.31)")
+    // Captura del autor («EoO»): línea cantada en español
+    // alternada con su traducción codificada en Base64.
+    val encodedAlt = parseEmbeddedLyrics(
+        "<02:20.000>Rompe la calle siempre que sale\n" +
+            "SSBsaWtlIHlvdSAnY2F1c2Ugd2UncmUgdGhlIHNhbWU=\n" +
+            "<02:23.000>Me gusta porque tú y yo somos iguales\n" +
+            "V2UncmUgYWx3YXlzIGNyYXZpbmcgcGVycmVvLCBFb08=\n" +
+            "<02:27.000>Siempre queremos perreo, EoO"
+    )
+    check("Base64 alternado fuera, queda lo cantado",
+        encodedAlt.synced && encodedAlt.lines.size == 3 &&
+            encodedAlt.lines[1].text ==
+            "Me gusta porque tú y yo somos iguales" &&
+            encodedAlt.lines.none {
+                it.text.contains("SSBsaWtl") ||
+                    it.text.contains("V2UncmUg")
+            })
+    val encodedTimed = parseLrc(
+        "[00:05.00]Hola mundo otra vez\n" +
+            "[00:07.00]SSBsaWtlIHlvdSAnY2F1c2Ugd2UncmUgdGhlIHNhbWU=\n" +
+            "[00:09.00]Seguimos cantando"
+    )
+    check("Base64 con tiempo también fuera",
+        encodedTimed.lines.size == 2 &&
+            encodedTimed.lines[1].text == "Seguimos cantando")
+    // Toda la letra codificada: se muestra decodificada,
+    // nunca la cadena cruda.
+    val onlyEncoded = parseEmbeddedLyrics(
+        "SSBsaWtlIHlvdSAnY2F1c2Ugd2UncmUgdGhlIHNhbWU=\n" +
+            "V2UncmUgYWx3YXlzIGNyYXZpbmcgcGVycmVvLCBFb08="
+    )
+    check("solo Base64 se muestra decodificado",
+        onlyEncoded.lines.size == 2 &&
+            onlyEncoded.lines[0].text ==
+            "I like you 'cause we're the same" &&
+            onlyEncoded.lines[1].text ==
+            "We're always craving perreo, EoO")
+    // Palabras legítimas: cortas o largas sin forma Base64
+    // con texto decodificable se conservan tal cual.
+    val legitWords = parseEmbeddedLyrics(
+        "EoO\n" +
+            "supercalifragilisticoespialidoso\n" +
+            "Cantamos una palabra larguisima12345 sin parar"
+    )
+    check("palabra legítima no se come",
+        legitWords.lines.size == 3 &&
+            legitWords.lines[0].text == "EoO" &&
+            legitWords.lines[1].text ==
+            "supercalifragilisticoespialidoso")
+
+    eq("bits 16", pcmBitsLabel(2), "16 bits")
+    eq("bits 24", pcmBitsLabel(21), "24 bits")
+    eq("44.1 kHz", sampleRateLabel(44100), "44.1 kHz")
+    eq("48 kHz", sampleRateLabel(48000), "48 kHz")
+
+    println("Lector Office (v0.3.15)")
+    check("docx abre en Pluma",
+        isOfficeFile(Item("/x/a.docx", "a.docx", false, 1, 0)))
+    check("xlsx abre en Pluma",
+        isOfficeFile(Item("/x/a.XLSX", "a.XLSX", false, 1, 0)))
+    check("pptx abre en Pluma",
+        isOfficeFile(Item("/x/a.pptx", "a.pptx", false, 1, 0)))
+    check("doc viejo no abre en Pluma",
+        !isOfficeFile(Item("/x/a.doc", "a.doc", false, 1, 0)) &&
+            "doc" in OLD_OFFICE_EXTS)
+    check("carpeta .docx no es documento",
+        !isOfficeFile(Item("/x/a.docx", "a.docx", true, 0, 0)))
+    eq("etiqueta Word", officeKindLabel("docx"), "Documento Word")
+    eq("etiqueta Excel", officeKindLabel("xlsx"), "Libro de Excel")
+    eq("etiqueta PowerPoint", officeKindLabel("pptx"),
+        "Presentación PowerPoint")
+
+
+    println("Impresión Office — zoom y paginación (v0.3.16)")
+    eq("zoom se limita a 4x", OfficePrintMath.clampScale(9f), 4f)
+    eq("zoom no baja de 1x", OfficePrintMath.clampScale(0.5f), 1f)
+    eq("doble toque amplía", OfficePrintMath.doubleTapTarget(1f), 2.5f)
+    eq("doble toque regresa", OfficePrintMath.doubleTapTarget(2.5f), 1f)
+    val t0 = -100f; val foco = 300f
+    val t1 = OfficePrintMath.zoomTranslation(1f, 2f, foco, t0)
+    check("zoom anclado al foco",
+        kotlin.math.abs((foco - t1) / 2f - (foco - t0)) < 0.01f,
+        "(t1=$t1)")
+    eq("contenido chico se centra",
+        OfficePrintMath.clampTranslation(50f, 400f, 200f), 100f)
+    eq("sin hueco a la izquierda",
+        OfficePrintMath.clampTranslation(30f, 400f, 800f), 0f)
+    eq("sin hueco a la derecha",
+        OfficePrintMath.clampTranslation(-900f, 400f, 800f), -400f)
+    eq("paginación por alturas",
+        OfficePrintMath.paginate(listOf(60f, 60f, 60f), 130f),
+        listOf(0..1, 2..2))
+    eq("salto de página fuerza hoja",
+        OfficePrintMath.paginate(listOf(10f, 10f, 10f), 100f, setOf(2)),
+        listOf(0..1, 2..2))
+    eq("bloque gigante va solo, sin ciclo",
+        OfficePrintMath.paginate(listOf(500f, 10f), 100f),
+        listOf(0..0, 1..1))
+    check("ancho columna Excel a puntos",
+        OfficePrintMath.excelColWidthPt(20.0) == 108.75)
+    check("ajuste solo encoge",
+        OfficePrintMath.fitWidthFactor(100.0, 200.0) == 1.0 &&
+            OfficePrintMath.fitWidthFactor(400.0, 200.0) == 0.5)
+    // v0.3.17: hoja completa visible, vertical u horizontal.
+    val availW = 1000.0; val availH = 1600.0
+    val sVert = OfficePrintMath.fitPageScale(availW, availH, 612.0, 792.0)
+    check("hoja vertical completa sin corte",
+        612.0 * sVert <= availW + 0.01 && 792.0 * sVert <= availH + 0.01 &&
+            kotlin.math.abs(612.0 * sVert - availW) < 0.01)
+    val sHoriz = OfficePrintMath.fitPageScale(availW, availH, 792.0, 612.0)
+    check("hoja horizontal completa sin corte",
+        792.0 * sHoriz <= availW + 0.01 && 612.0 * sHoriz <= availH + 0.01 &&
+            kotlin.math.abs(792.0 * sHoriz - availW) < 0.01)
+    val sAlta = OfficePrintMath.fitPageScale(availW, 1200.0, 612.0, 792.0)
+    check("hoja vertical manda el alto, centrada sin corte",
+        612.0 * sAlta < availW &&
+            kotlin.math.abs(792.0 * sAlta - 1200.0) < 0.01)
+    val sSlide = OfficePrintMath.fitPageScale(availW, availH, 960.0, 540.0)
+    check("diapositiva 16:9 completa",
+        960.0 * sSlide <= availW + 0.01 && 540.0 * sSlide <= availH + 0.01)
+
+
+    println("Archivos ocultos (v0.3.18, punto 6)")
+    val raiz = "/storage/emulated/0"
+    fun itemAt(path: String) = Item(path, path.substringAfterLast('/'), false, 0, 0)
+    check("nombre con punto es oculto", Catalog.isHiddenName(".secreto"))
+    check("nombre normal no", !Catalog.isHiddenName("foto.jpg"))
+    check("punto solo no", !Catalog.isHiddenName("."))
+    check("oculto en raíz",
+        Catalog.isHidden(itemAt("$raiz/.oculto.jpg"), raiz))
+    check("dentro de carpeta oculta",
+        Catalog.isHidden(itemAt("$raiz/.privado/foto.jpg"), raiz))
+    check("visible normal no es oculto",
+        !Catalog.isHidden(itemAt("$raiz/DCIM/foto.jpg"), raiz))
+    val mezcla = listOf(
+        itemAt("$raiz/DCIM/foto.jpg"),
+        itemAt("$raiz/.oculto.jpg"),
+        itemAt("$raiz/Pictures/.thumbnails/mini.jpg"),
+        itemAt("$raiz/Download/app.apk")
+    )
+    eq("sin mostrar ocultos quedan los visibles",
+        Catalog.visible(mezcla, false, raiz).size, 2)
+    eq("mostrando ocultos salen todos",
+        Catalog.visible(mezcla, true, raiz).size, 4)
+    // .thumbnails fuera de categorías siempre, aun con ocultos.
+    val catImg = CATEGORIES.first { it.title == "Imágenes" }
+    eq("conteo sin ocultos ni miniaturas",
+        Catalog.scanCount(catImg, mezcla, raiz, false), 1)
+    eq("conteo con ocultos, miniaturas siguen fuera",
+        Catalog.scanCount(catImg, mezcla, raiz, true), 2)
+    eq("lista categoría con ocultos sin miniaturas",
+        Catalog.scanCategoryList(catImg, mezcla, raiz, true).size, 2)
+
+    println("Respaldo exportable (v0.3.18, punto 5)")
+    val respaldo = PlumaBackup(
+        favorites = listOf(
+            "/storage/emulated/0/DCIM/foto \"especial\".jpg",
+            "/storage/emulated/0/Música/canción.flac"
+        ),
+        theme = 2, sort = 1, grid = true, showHidden = true,
+        readerFont = 18f, albumsImages = false, albumsVideos = true,
+        officePrintDocx = true, officePrintXlsx = false,
+        officePrintPptx = true
+    )
+    val json = buildPlumaBackupJson(respaldo, "0.3.18")
+    eq("respaldo ida y vuelta", parsePlumaBackupJson(json), respaldo)
+    eq("archivo ajeno rechazado",
+        parsePlumaBackupJson("{\"app\": \"Otra\", \"kind\": \"respaldo\"}"),
+        null)
+    eq("texto cualquiera rechazado",
+        parsePlumaBackupJson("holal autor"), null)
+    eq("sin favoritos en el archivo, rechazado",
+        parsePlumaBackupJson(
+            "{\"app\": \"Pluma Files\", \"kind\": \"respaldo\"," +
+                " \"theme\": 0, \"sort\": 0}"
+        ), null)
+    eq("tema fuera de rango rechazado",
+        parsePlumaBackupJson(json.replace("\"theme\": 2", "\"theme\": 9")),
+        null)
+
+    println("Diagnóstico general (v0.3.18, puntos 4+16)")
+    eq("ruta personal tapada",
+        sanitizeDiagnosticText(
+            "falló /storage/emulated/0/DCIM/secreto.jpg al abrir"
+        ), "falló [ruta] al abrir")
+    val diagTxt = formatPlumaDiagnostic(
+        "Música",
+        IllegalStateException("boom /data/user/0/x"),
+        "0.3.18", "2026-12-15 20:43"
+    )
+    check("diagnóstico con versión y zona",
+        diagTxt.contains("Pluma Files 0.3.18") && diagTxt.contains("Sección: Música"))
+    check("diagnóstico sin rutas", !diagTxt.contains("/data/"))
+    val enMusica = RuntimeException("x").apply {
+        stackTrace = arrayOf(
+            StackTraceElement(
+                "com.plumafiles.app.MusicActivity", "buildUi",
+                "Music.kt", 728
+            )
+        )
+    }
+    eq("zona desde la pila", PlumaDiagnostics.zoneFromStack(enMusica),
+        "Música")
+
+
+    println("Ecualizador en Rust (v0.3.26)")
+    check("preajustes con 10 bandas en rango",
+        EQ_PRESETS.all { it.bandsDb.size == 10 &&
+            it.bandsDb.all { b -> b in -12f..12f } &&
+            it.preampDb in -12f..12f })
+    eq("preajustes pedidos por el autor",
+        EQ_PRESETS.map { it.preset },
+        listOf("Plano", "Rock", "Pop", "Jazz", "Clásica",
+            "Electrónica", "Hip hop", "Graves+", "Agudos+",
+            "Vocal", "Acústica"))
+    val eqAjuste = EqSettings(
+        enabled = true, preset = "Personalizado", preampDb = -3f,
+        bandsDb = listOf(8f, 7f, 5f, 3f, 1f, 0f, -1f, 2f, 4f, 6f),
+        bassPct = 72f, treblePct = 58f, limiter = true,
+        balance = -20f, widthPct = 130f
+    )
+    eq("ecualizador ida y vuelta",
+        EqSettings.parse(eqAjuste.serialize()), eqAjuste)
+    // v0.3.36: ningún preajuste baja el preamp como
+    // compensación; EQ encendido no suena más bajo.
+    check("preajustes sin compensación de preamp",
+        EQ_PRESETS.all { it.preampDb == 0f })
+    val rockViejo = EqSettings.parse(
+        "2;1;Rock;-2.0;5,4,3,2,-1,-2,1,3,4,5;16.0;12.0;1;0.0;100.0")
+    check("preajuste viejo migra preamp a 0",
+        rockViejo?.preampDb == 0f, "(obtuvo=$rockViejo)")
+    val personalizado = EqSettings.parse(
+        "2;1;Personalizado;-3.0;0,0,0,0,0,0,0,0,0,0;0.0;0.0;1;0.0;100.0")
+    check("personalizado conserva su preamp",
+        personalizado?.preampDb == -3f, "(obtuvo=$personalizado)")
+    // v0.3.38: preajuste viejo guardado migra solo a la
+    // versión suave; tocado a mano no se toca.
+    val rockGuardado = EqSettings(
+        preset = "Rock",
+        bandsDb = listOf(5f, 4f, 3f, 2f, -1f, -2f, 1f, 3f, 4f, 5f),
+        bassPct = 16f, treblePct = 12f, balance = 10f)
+    val rockMigrado = EqSettingsStore.migrateOldPreset(rockGuardado)
+    check("preajuste viejo migra a suave conservando balance",
+        rockMigrado.bandsDb ==
+            EQ_PRESETS.first { it.preset == "Rock" }.bandsDb &&
+            rockMigrado.balance == 10f,
+        "(obtuvo=$rockMigrado)")
+    val rockTocado = rockGuardado.copy(bassPct = 40f)
+    check("preajuste tocado a mano no migra",
+        EqSettingsStore.migrateOldPreset(rockTocado) == rockTocado)
+    val plano = EQ_PRESETS.first { it.preset == "Plano" }
+    check("plano todo en neutro",
+        plano.preampDb == 0f && plano.bandsDb.all { it == 0f } &&
+            plano.bassPct == 0f && plano.treblePct == 0f &&
+            plano.balance == 0f && plano.widthPct == 100f)
+    val migrado = EqSettings.parse(
+        "1;Personalizado;0.0;0,0,0,0,0,0,0,0,0,0;75.0;50.0;1;0.0;100.0")
+    check("tono viejo 50 neutro migra a 0",
+        migrado?.bassPct == 50f && migrado.treblePct == 0f,
+        "(obtuvo=$migrado)")
+    eq("ecualizador texto ajeno rechazado",
+        EqSettings.parse("holal autor"), null)
+    check("ecualizador fuera de rango se recorta",
+        EqSettings(bandsDb = List(10) { 99f }, preampDb = 99f)
+            .sanitized().bandsDb.all { it == 12f })
+    check("curva plana en cero",
+        kotlin.math.abs(EqCurve.responseDb(EqSettings(), 1000f)) < 0.01f)
+    val curvaBoost = EqCurve.responseDb(
+        EqSettings(bandsDb = listOf(
+            0f, 0f, 0f, 0f, 0f, 12f, 0f, 0f, 0f, 0f)), 1000f)
+    check("curva 1K +12 se acerca a +12",
+        curvaBoost > 9f, "(obtuvo=$curvaBoost)")
+    val curvaGraves = EqCurve.responseDb(
+        EqSettings(bassPct = 100f), 60f)
+    check("curva graves sube en 60 Hz",
+        curvaGraves > 4f, "(obtuvo=$curvaGraves)")
+    val respaldoEq = PlumaBackup(
+        favorites = listOf("/storage/emulated/0/Música/canción.flac"),
+        theme = 2, sort = 1, grid = true, showHidden = false,
+        readerFont = 16f, albumsImages = true, albumsVideos = true,
+        officePrintDocx = true, officePrintXlsx = true,
+        officePrintPptx = true,
+        eqSettings = eqAjuste, eqCustom = eqAjuste
+    )
+    eq("respaldo con ecualizador ida y vuelta",
+        parsePlumaBackupJson(buildPlumaBackupJson(respaldoEq, "0.3.26")),
+        respaldoEq)
+
+    println("Crossfade (v0.3.28)")
+    eq("crossfade por defecto 3 s", CrossfadeRules.DEFAULT_SECONDS, 3)
+    eq("crossfade se recorta a 10", CrossfadeRules.sanitize(99), 10)
+    eq("crossfade apagado", CrossfadeRules.label(0), "Apagado")
+    check("empalme arranca al quedar la duración",
+        CrossfadeRules.shouldStart(3000, 180000, 3, true, true))
+    check("sin empalme si aún falta mucho",
+        !CrossfadeRules.shouldStart(60000, 180000, 3, true, true))
+    check("sin empalme apagado",
+        !CrossfadeRules.shouldStart(1000, 180000, 0, true, true))
+    check("sin empalme sin siguiente en cola",
+        !CrossfadeRules.shouldStart(1000, 180000, 3, false, true))
+    check("sin empalme en pausa",
+        !CrossfadeRules.shouldStart(1000, 180000, 3, true, false))
+    check("sin empalme en canción muy corta",
+        !CrossfadeRules.shouldStart(1000, 5000, 3, true, true))
+    val (out0, in0) = CrossfadeRules.volumes(0f)
+    val (outMid, inMid) = CrossfadeRules.volumes(0.5f)
+    val (out1, in1) = CrossfadeRules.volumes(1f)
+    check("volúmenes del empalme potencia constante",
+        out0 == 1f && in0 == 0f && out1 < 0.001f && in1 > 0.999f &&
+            kotlin.math.abs(outMid * outMid + inMid * inMid - 1f) < 0.001f)
+    check("reserva se prepara antes del empalme",
+        CrossfadeRules.shouldPrepare(9000, 180000, 3, true, true) &&
+            !CrossfadeRules.shouldPrepare(60000, 180000, 3, true, true) &&
+            !CrossfadeRules.shouldPrepare(9000, 180000, 0, true, true) &&
+            !CrossfadeRules.shouldPrepare(9000, 180000, 3, false, true) &&
+            !CrossfadeRules.shouldPrepare(9000, 5000, 3, true, true))
+    check("reserva usa el procesador EQ contrario",
+        CrossfadeRules.standbyUsesCrossfadeProcessor(false) &&
+            !CrossfadeRules.standbyUsesCrossfadeProcessor(true))
+
+    val respaldoCrossfade = respaldoEq.copy(crossfadeSeconds = 7)
+    eq("respaldo con crossfade ida y vuelta",
+        parsePlumaBackupJson(
+            buildPlumaBackupJson(respaldoCrossfade, "0.3.28")
+        )?.crossfadeSeconds, 7)
+
+    println("Red de seguridad de reproducción (v0.3.29)")
+    check("fallo de crossfade reintenta con un reproductor",
+        PlaybackRecoveryRules.shouldRetrySingle(
+            alreadyRetried = false, crossfadeRouteUsed = true))
+    check("reintento solo una vez, sin bucle",
+        !PlaybackRecoveryRules.shouldRetrySingle(
+            alreadyRetried = true, crossfadeRouteUsed = true))
+    check("sin crossfade no hay reintento que valga",
+        !PlaybackRecoveryRules.shouldRetrySingle(
+            alreadyRetried = false, crossfadeRouteUsed = false))
+    check("causa de decodificación en español con código",
+        PlaybackRecoveryRules.causeForCode(3003)
+            .contains("decodificar") &&
+            PlaybackRecoveryRules.causeForCode(3003)
+                .contains("3003"))
+    check("causa de lectura en español con código",
+        PlaybackRecoveryRules.causeForCode(2005)
+            .contains("leer el archivo"))
+    check("causa desconocida conserva el código",
+        PlaybackRecoveryRules.causeForCode(9999)
+            .contains("9999"))
+    // Regresión v0.3.30 (diagnóstico real del autor):
+    // cola de 247 con 0 items cargados al abrir lanzaba
+    // IllegalArgumentException en setShuffleOrder.
+    check("orden 247 no cabe con 0 items cargados",
+        !PlaybackRecoveryRules.shuffleOrderFits(247, 0))
+    check("orden 247 cabe con 247 items cargados",
+        PlaybackRecoveryRules.shuffleOrderFits(247, 247))
+    check("orden viejo no cabe si la cola cambió de tamaño",
+        !PlaybackRecoveryRules.shuffleOrderFits(247, 1119) &&
+            !PlaybackRecoveryRules.shuffleOrderFits(1119, 247))
+    check("orden vacío nunca se fija",
+        !PlaybackRecoveryRules.shuffleOrderFits(0, 0))
+
+    println("Pull-to-refresh (v0.3.26)")
+    eq("sin arrastre no hay desplazamiento",
+        PullRefreshMath.offsetForDrag(0f, 2f), 0f)
+    check("resistencia de la mitad",
+        PullRefreshMath.offsetForDrag(200f, 2f) == 100f)
+    check("tope de desplazamiento",
+        PullRefreshMath.offsetForDrag(100_000f, 2f) == 300f)
+    check("umbral para soltar y actualizar",
+        PullRefreshMath.shouldRefresh(72f * 2f, 2f) &&
+            !PullRefreshMath.shouldRefresh(71f * 2f, 2f))
+    check("progreso del indicador topado",
+        PullRefreshMath.progress(10_000f, 2f) == 1f)
+
+    println("Búsqueda en línea (v0.3.26)")
+    check("casilla marcada en Inicio",
+        InlineSearchRules.defaultEverywhere(isHome = true))
+    check("casilla desmarcada en carpeta/categoría",
+        !InlineSearchRules.defaultEverywhere(isHome = false))
+    check("casilla visible al enfocar",
+        InlineSearchRules.checkboxVisible(focused = true, query = ""))
+    check("casilla visible con texto",
+        InlineSearchRules.checkboxVisible(focused = false, query = "molotov"))
+    check("casilla oculta sin foco ni texto",
+        !InlineSearchRules.checkboxVisible(focused = false, query = ""))
+    check("coincidencia sin mayúsculas",
+        InlineSearchRules.matches("Molotov.flac", "molotov"))
+    check("sin coincidencia",
+        !InlineSearchRules.matches("canción.flac", "molotov"))
+    check("resultados se pintan en sitio, sin cerrar teclado",
+        InlineSearchRules.swapBodyInPlace(
+            hasBodySlot = true, sameScreen = true))
+    check("sin hueco de cuerpo se reconstruye la pantalla",
+        !InlineSearchRules.swapBodyInPlace(
+            hasBodySlot = false, sameScreen = true))
+    check("otra pantalla no intercambia el cuerpo",
+        !InlineSearchRules.swapBodyInPlace(
+            hasBodySlot = true, sameScreen = false))
+    check("consulta vacía no coincide",
+        !InlineSearchRules.matches("canción.flac", "  "))
+
+
+
+    println("Escaneo perezoso (v0.3.32)")
+    check("Recientes necesita índice",
+        ScanPolicy.needsIndex("RECENT"))
+    check("Grandes necesita índice",
+        ScanPolicy.needsIndex("LARGE"))
+    check("Inicio no necesita índice",
+        !ScanPolicy.needsIndex("HOME"))
+    check("categoría no necesita índice",
+        !ScanPolicy.needsIndex("CATEGORY"))
+    check("abrir a Inicio no escanea",
+        !ScanPolicy.shouldScanOnResume(
+            hasCache = false, wanted = false,
+            topNeedsIndex = false, globalSearchActive = false))
+    check("abrir a música no escanea",
+        !ScanPolicy.shouldScanOnResume(
+            hasCache = false, wanted = false,
+            topNeedsIndex = ScanPolicy.needsIndex("CATEGORY"),
+            globalSearchActive = false))
+    check("Recientes sí escanea al entrar",
+        ScanPolicy.shouldScanOnResume(
+            hasCache = false, wanted = false,
+            topNeedsIndex = true, globalSearchActive = false))
+    check("búsqueda global sí escanea",
+        ScanPolicy.shouldScanOnResume(
+            hasCache = false, wanted = false,
+            topNeedsIndex = false, globalSearchActive = true))
+    check("índice ya pedido se mantiene al volver",
+        ScanPolicy.shouldScanOnResume(
+            hasCache = false, wanted = true,
+            topNeedsIndex = false, globalSearchActive = false))
+    check("con índice listo no re-escanea al volver",
+        !ScanPolicy.shouldScanOnResume(
+            hasCache = true, wanted = true,
+            topNeedsIndex = true, globalSearchActive = true))
+    check("cambio MediaStore sin índice no crea escaneo",
+        !ScanPolicy.shouldAutoRescan(wanted = false, hasCache = false))
+    check("cambio MediaStore con índice sí re-escanea",
+        ScanPolicy.shouldAutoRescan(wanted = true, hasCache = true))
+    check("invalidar sin índice no escanea",
+        !ScanPolicy.invalidateStartsScan(
+            wanted = false, hasCache = false))
+    check("invalidar con índice en uso sí re-escanea",
+        ScanPolicy.invalidateStartsScan(wanted = true, hasCache = false))
+
+    println("Medición de rendimiento (v0.3.32)")
+    val perfTxt = formatPlumaPerf("0.3.32", 850, 4200, 45678, 96, 512)
+    check("rendimiento dice arranque en frío",
+        perfTxt.contains("850 ms"))
+    check("rendimiento dice escaneo y elementos",
+        perfTxt.contains("4,200 ms (4.2 s)") &&
+            perfTxt.contains("45,678 elementos"))
+    check("rendimiento dice memoria heap",
+        perfTxt.contains("96 de 512 MB"))
+    check("rendimiento sin rutas",
+        !perfTxt.contains("/storage/"))
+
+    // Humo de reproducción (v0.3.32, punto 16): la regla
+    // verificable de cada entrega que toque Music.kt.
+    // Apertura de cola + orden aleatorio válido + empalme
+    // en un solo bloque, con los tamaños reales del autor.
+    println("Humo de reproducción (v0.3.32)")
+    check("humo: cola 247 abre con orden válido tras cargar",
+        PlaybackRecoveryRules.shuffleOrderFits(247, 247) &&
+            !PlaybackRecoveryRules.shuffleOrderFits(247, 0))
+    check("humo: cola 1119 abre con orden válido tras cargar",
+        PlaybackRecoveryRules.shuffleOrderFits(1119, 1119) &&
+            !PlaybackRecoveryRules.shuffleOrderFits(1119, 247))
+    check("humo: empalme prepara y arranca a tiempo",
+        CrossfadeRules.shouldPrepare(9000, 180000, 3, true, true) &&
+            CrossfadeRules.shouldStart(3000, 180000, 3, true, true))
+    check("humo: fallo del empalme reintenta una vez y suena",
+        PlaybackRecoveryRules.shouldRetrySingle(
+            alreadyRetried = false, crossfadeRouteUsed = true) &&
+            !PlaybackRecoveryRules.shouldRetrySingle(
+                alreadyRetried = true, crossfadeRouteUsed = true))
+    // Volumen completo (v0.3.35): el duck no se pega.
+    check("humo: duck solo mientras otra app lo pide",
+        VolumeRules.duckFactorAfter(
+            VolumeRules.Event.DUCK_REQUESTED) == 0.25f)
+    check("humo: pausa restaura volumen completo",
+        VolumeRules.duckFactorAfter(
+            VolumeRules.Event.PAUSED) == 1f &&
+            VolumeRules.currentVolume(1f) == 1f)
+    check("humo: reanudar sin foco manual restaura 1.0",
+        VolumeRules.duckFactorAfter(
+            VolumeRules.Event.RESUMED_WITHOUT_MANUAL_FOCUS) == 1f)
+    check("humo: empalme terminado o cancelado queda en 1.0",
+        VolumeRules.duckFactorAfter(
+            VolumeRules.Event.FADE_FINISHED) == 1f &&
+            VolumeRules.duckFactorAfter(
+                VolumeRules.Event.FADE_CANCELLED) == 1f)
+    check("humo: cola nueva y paro restauran 1.0",
+        VolumeRules.duckFactorAfter(
+            VolumeRules.Event.NEW_QUEUE) == 1f &&
+            VolumeRules.duckFactorAfter(
+                VolumeRules.Event.STOPPED) == 1f &&
+            VolumeRules.duckFactorAfter(
+                VolumeRules.Event.FOCUS_LOST) == 1f)
+    check("humo: reserva sin compartir procesador EQ",
+        CrossfadeRules.standbyUsesCrossfadeProcessor(false) &&
+            !CrossfadeRules.standbyUsesCrossfadeProcessor(true))
+
+    // Coordinador de reproducción (v0.3.33): decisiones
+    // puras de tick, foco, error y relevo del empalme.
+    println("Coordinador de reproducción (v0.3.33)")
+    check("coordinador: tick prepara antes del empalme",
+        PlaybackCoordinatorRules.tickAction(
+            fading = false, fadeProgress = 0f,
+            currentEnded = false, playing = true,
+            crossfadeBroken = false, remainingMs = 9000,
+            durationMs = 180000, fadeSeconds = 3,
+            hasNext = true) ==
+            PlaybackCoordinatorRules.TickAction.PREPARE_FADE)
+    check("coordinador: tick empieza el empalme a tiempo",
+        PlaybackCoordinatorRules.tickAction(
+            fading = false, fadeProgress = 0f,
+            currentEnded = false, playing = true,
+            crossfadeBroken = false, remainingMs = 3000,
+            durationMs = 180000, fadeSeconds = 3,
+            hasNext = true) ==
+            PlaybackCoordinatorRules.TickAction.START_FADE)
+    check("coordinador: crossfade roto no empalma",
+        PlaybackCoordinatorRules.tickAction(
+            fading = false, fadeProgress = 0f,
+            currentEnded = false, playing = true,
+            crossfadeBroken = true, remainingMs = 3000,
+            durationMs = 180000, fadeSeconds = 3,
+            hasNext = true) ==
+            PlaybackCoordinatorRules.TickAction.NONE)
+    check("coordinador: empalmando mueve volúmenes",
+        PlaybackCoordinatorRules.tickAction(
+            fading = true, fadeProgress = 0.5f,
+            currentEnded = false, playing = true,
+            crossfadeBroken = false, remainingMs = 1500,
+            durationMs = 180000, fadeSeconds = 3,
+            hasNext = true) ==
+            PlaybackCoordinatorRules.TickAction.APPLY_VOLUMES)
+    check("coordinador: empalme termina al llegar o acabarse",
+        PlaybackCoordinatorRules.tickAction(
+            fading = true, fadeProgress = 1f,
+            currentEnded = false, playing = true,
+            crossfadeBroken = false, remainingMs = 0,
+            durationMs = 180000, fadeSeconds = 3,
+            hasNext = true) ==
+            PlaybackCoordinatorRules.TickAction.FINISH_FADE &&
+        PlaybackCoordinatorRules.tickAction(
+            fading = true, fadeProgress = 0.4f,
+            currentEnded = true, playing = false,
+            crossfadeBroken = false, remainingMs = 0,
+            durationMs = 180000, fadeSeconds = 3,
+            hasNext = true) ==
+            PlaybackCoordinatorRules.TickAction.FINISH_FADE)
+    check("coordinador: foco del reproductor salvo tras empalme",
+        PlaybackCoordinatorRules.focusOwner(false) ==
+            PlaybackCoordinatorRules.FocusOwner.PLAYER &&
+        PlaybackCoordinatorRules.focusOwner(true) ==
+            PlaybackCoordinatorRules.FocusOwner.MANUAL)
+    check("coordinador: fallo de reserva cancela empalme",
+        PlaybackCoordinatorRules.errorAction(
+            failedIsStandby = true, alreadyRetried = false,
+            standbyExists = true, fading = true) ==
+            PlaybackCoordinatorRules.ErrorAction.CANCEL_FADE)
+    check("coordinador: fallo principal reintenta una vez",
+        PlaybackCoordinatorRules.errorAction(
+            failedIsStandby = false, alreadyRetried = false,
+            standbyExists = true, fading = false) ==
+            PlaybackCoordinatorRules.ErrorAction.RETRY_SINGLE &&
+        PlaybackCoordinatorRules.errorAction(
+            failedIsStandby = false, alreadyRetried = true,
+            standbyExists = true, fading = false) ==
+            PlaybackCoordinatorRules.ErrorAction.REPORT)
+    check("coordinador: relevo suelta al que sale, foco manual",
+        PlaybackCoordinatorRules.fadeHandover(false).let {
+            it.releaseOutgoing && it.incomingIsFocusless &&
+                it.incomingUsesCrossfadeProcessor
+        } &&
+        !PlaybackCoordinatorRules.fadeHandover(true)
+            .incomingUsesCrossfadeProcessor)
+
+    // Paquete seguro Antigravity (v0.3.34): espacio libre
+    // antes de extraer/copiar/mover/comprimir (punto 7) y
+    // barrido de temporales huérfanos (punto 16).
+    println("Espacio libre y temporales (v0.3.34)")
+    check("espacio: cabe justo y sobrado",
+        SpaceRules.fits(100, 100) && SpaceRules.fits(99, 100))
+    check("espacio: no cabe por un byte",
+        !SpaceRules.fits(101, 100) &&
+            SpaceRules.missingBytes(101, 100) == 1L &&
+            SpaceRules.missingBytes(50, 100) == 0L)
+    check("espacio: mover en mismo volumen no pide espacio",
+        !SpaceRules.moveNeedsSpace(true) &&
+            SpaceRules.moveNeedsSpace(false))
+    check("espacio: estimación ZIP por arriba sin desbordar",
+        SpaceRules.compressEstimate(100_000, 3) == 104_072L &&
+            SpaceRules.compressEstimate(Long.MAX_VALUE, 1) ==
+                Long.MAX_VALUE)
+    val tmpRoot = java.nio.file.Files.createTempDirectory(
+        "pluma-space-test").toFile()
+    try {
+        val sub = java.io.File(tmpRoot, "carpeta").apply { mkdirs() }
+        java.io.File(tmpRoot, "a.bin").writeBytes(ByteArray(1000))
+        java.io.File(sub, "b.bin").writeBytes(ByteArray(500))
+        val (total, capped) = totalBytesOf(listOf(tmpRoot.path))
+        check("espacio: total recursivo de carpeta",
+            total == 1500L && !capped)
+        val (partial, hitCap) = totalBytesOf(
+            listOf(tmpRoot.path), cap = 1)
+        check("espacio: tope marca cota inferior",
+            hitCap && partial <= 1500L)
+        // Barrido: viejo fuera, reciente y portadas se quedan.
+        val cache = java.io.File(tmpRoot, "cache").apply { mkdirs() }
+        val now = System.currentTimeMillis()
+        val old = java.io.File(cache, "temp-viejo.tmp").apply {
+            writeText("x"); setLastModified(now - 48L * 3600 * 1000)
+        }
+        val fresh = java.io.File(cache, "temp-nuevo.tmp").apply {
+            writeText("x"); setLastModified(now)
+        }
+        val covers = java.io.File(cache, "album-covers").apply {
+            mkdirs(); setLastModified(now - 48L * 3600 * 1000)
+        }
+        val removed = sweepOrphanTemps(cache, now)
+        check("temporales: solo borra el huérfano viejo",
+            removed == 1 && !old.exists() && fresh.exists() &&
+                covers.exists())
+        check("temporales: regla protege portadas y recientes",
+            !TempSweepRules.shouldDelete("album-covers", 1, now) &&
+                !TempSweepRules.shouldDelete("x.tmp", now, now) &&
+                TempSweepRules.shouldDelete(
+                    "x.tmp", now - TempSweepRules.MAX_AGE_MS - 1, now))
+    } finally {
+        tmpRoot.deleteRecursively()
+    }
+
+    // Actualización por zonas en listas (v0.3.40).
+    println("Diff de listas por zonas (v0.3.40)")
+    fun row(key: String, sig: String = "1") = ListDiff.Row(key, sig)
+    check("diff: idéntica no toca la vista",
+        ListDiff.diff(listOf(row("a"), row("b")),
+            listOf(row("a"), row("b"))).kind ==
+            ListDiff.Kind.NONE)
+    check("diff: solo contenido marca la fila cambiada",
+        ListDiff.diff(listOf(row("a"), row("b")),
+            listOf(row("a"), row("b", "2"))).let {
+            it.kind == ListDiff.Kind.CONTENT_ONLY &&
+                it.changedPositions == listOf(1)
+        })
+    check("diff: entra arriba es estructural con conteo",
+        ListDiff.diff(listOf(row("a"), row("b")),
+            listOf(row("nuevo"), row("a"), row("b"))).let {
+            it.kind == ListDiff.Kind.STRUCTURAL &&
+                it.inserted == 1 && it.removed == 0 && it.moved == 2
+        })
+    check("diff: sale y se mueve",
+        ListDiff.diff(listOf(row("a"), row("b"), row("c")),
+            listOf(row("c"), row("a"))).let {
+            it.kind == ListDiff.Kind.STRUCTURAL &&
+                it.removed == 1 && it.inserted == 0 && it.moved == 2
+        })
+    check("diff: vacía a llena y llena a vacía",
+        ListDiff.diff(emptyList(), listOf(row("a"))).inserted == 1 &&
+            ListDiff.diff(listOf(row("a")), emptyList()).removed == 1)
+    check("diff: id estable por ruta, distinto entre rutas",
+        ListDiff.stableId("/Download/a.flac") ==
+            ListDiff.stableId("/Download/a.flac") &&
+            ListDiff.stableId("/Download/a.flac") !=
+            ListDiff.stableId("/Download/b.flac"))
+    val big = (1..30_457).map { row("/f/$it.jpg", "10|20") }
+    val bigSame = big.map { it.copy() }
+    val bigChanged = big.toMutableList().also {
+        it[20_000] = row("/f/20001.jpg", "11|21")
+    }
+    check("diff: 30 mil idénticas NONE, una cambiada CONTENT",
+        ListDiff.diff(big, bigSame).kind == ListDiff.Kind.NONE &&
+            ListDiff.diff(big, bigChanged).changedPositions ==
+            listOf(20_000))
+
+    println("Salida de audio (v0.3.40)")
+    check("salida: Bluetooth con nombre gana al altavoz",
+        AudioOutputRules.choose(listOf(
+            AudioOutputRules.Device(
+                AudioOutputRules.Kind.SPEAKER, "Motorola"),
+            AudioOutputRules.Device(
+                AudioOutputRules.Kind.BLUETOOTH, "Audífonos del autor")
+        )).label == "Bluetooth · Audífonos del autor")
+    check("salida: Bluetooth sin nombre, solo Bluetooth",
+        AudioOutputRules.choose(listOf(
+            AudioOutputRules.Device(
+                AudioOutputRules.Kind.BLUETOOTH, null)
+        )).label == "Bluetooth")
+    check("salida: cable y altavoz",
+        AudioOutputRules.choose(listOf(
+            AudioOutputRules.Device(
+                AudioOutputRules.Kind.SPEAKER, null),
+            AudioOutputRules.Device(
+                AudioOutputRules.Kind.WIRED, null)
+        )).label == "Audífonos con cable" &&
+            AudioOutputRules.choose(emptyList()).label ==
+            "Altavoz del teléfono")
+
+    println("Office vista fija y video x2 borde (v0.3.41)")
+    check("office: Word y Excel impresión, PowerPoint lectura",
+        OfficePrintMath.officePrintMode("docx") &&
+            OfficePrintMath.officePrintMode("xlsx") &&
+            !OfficePrintMath.officePrintMode("pptx"))
+    check("video: bordes izquierdo y derecho, centro no",
+        VideoHoldRules.isEdge(10f, 1000) &&
+            VideoHoldRules.isEdge(990f, 1000) &&
+            !VideoHoldRules.isEdge(500f, 1000))
+    check("video: x2 solo tras mantener y reproduciendo",
+        !VideoHoldRules.shouldActivate(0, 200, true, true) &&
+            VideoHoldRules.shouldActivate(0, 300, true, true) &&
+            !VideoHoldRules.shouldActivate(0, 500, false, true) &&
+            !VideoHoldRules.shouldActivate(0, 500, true, false))
+    check("video: doble toque izquierda -10 s, derecha +10 s",
+        VideoHoldRules.seekDeltaMs(100f, 1000) == -10_000L &&
+            VideoHoldRules.seekDeltaMs(900f, 1000) == 10_000L)
+    check("video: salto ±10 s sin salirse del video",
+        VideoHoldRules.seekTargetMs(5_000, -10_000, 60_000) == 0L &&
+            VideoHoldRules.seekTargetMs(55_000, 10_000, 60_000) == 60_000L &&
+            VideoHoldRules.seekTargetMs(30_000, 10_000, 60_000) == 40_000L)
+
+    println("Menús promo (v1.0.2)")
+    check("menú: Borrar es peligro, Compartir no",
+        PlumaMenuRules.isDanger("Borrar (a la papelera)") &&
+            PlumaMenuRules.isDanger("Borrar para siempre") &&
+            !PlumaMenuRules.isDanger("Compartir"))
+    check("menú: icono por acción",
+        PlumaMenuRules.iconFor("Comprimir en ZIP") == PromoIcon.ARCHIVE &&
+            PlumaMenuRules.iconFor("Borrar (a la papelera)") == PromoIcon.TRASH &&
+            PlumaMenuRules.iconFor("Marcar como favorito") == PromoIcon.HEART &&
+            PlumaMenuRules.iconFor("Reproducir aquí") == PromoIcon.PLAY)
+
+    println("Hojas swipe-down (v1.0.3)")
+    // Hoja de 800 px, tope 420 px, mínimo de fling 120 px.
+    check("hoja: bajar poco y soltar regresa",
+        !PlumaSheetSwipeRules.shouldDismiss(80f, 800, 0f, 420f, 120f))
+    check("hoja: bajar un cuarto cierra",
+        PlumaSheetSwipeRules.shouldDismiss(200f, 800, 0f, 420f, 120f))
+    check("hoja: hoja alta cierra con el tope, no exige el cuarto",
+        PlumaSheetSwipeRules.shouldDismiss(420f, 2400, 0f, 420f, 120f) &&
+            !PlumaSheetSwipeRules.shouldDismiss(300f, 2400, 0f, 420f, 120f))
+    check("hoja: fling rápido cierra aunque baje poco",
+        PlumaSheetSwipeRules.shouldDismiss(130f, 800, 1500f, 420f, 120f) &&
+            !PlumaSheetSwipeRules.shouldDismiss(50f, 800, 1500f, 420f, 120f))
+    check("hoja: sin bajar nunca cierra y no sube de su sitio",
+        !PlumaSheetSwipeRules.shouldDismiss(0f, 800, 3000f, 420f, 120f) &&
+            PlumaSheetSwipeRules.dragOffset(0f, -50f) == 0f &&
+            PlumaSheetSwipeRules.dragOffset(30f, 70f) == 100f)
+    check("hoja: al interceptar no brinca el umbral (1:1)",
+        PlumaSheetSwipeRules.dragOffset(0f, 24f, 24f) == 0f &&
+            PlumaSheetSwipeRules.dragOffset(0f, 124f, 24f) == 100f &&
+            PlumaSheetSwipeRules.dragOffset(30f, 94f, 24f) == 100f)
+    check("video: swipe izquierda siguiente, derecha anterior",
+        VideoHoldRules.swipeDirection(-200f, 10f, -900f, 160f) == 1 &&
+            VideoHoldRules.swipeDirection(200f, -10f, 900f, 160f) == -1)
+    check("video: swipe corto, lento o vertical no cambia",
+        VideoHoldRules.swipeDirection(-80f, 0f, -900f, 160f) == 0 &&
+            VideoHoldRules.swipeDirection(220f, 0f, 200f, 160f) == 0 &&
+            VideoHoldRules.swipeDirection(200f, 180f, 900f, 160f) == 0)
+
+    println()
+    println("Resultado: $passed pasaron, $failed fallaron")
+    if (failed > 0) kotlin.system.exitProcess(1)
+}
