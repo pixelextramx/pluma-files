@@ -108,4 +108,4 @@ incluido el aviso de UnRAR para la lectura de RAR.
 
 ## Contribuidores
 
-- **píxel** 🐉 — desarrollo principal junto a Kevin.
+- **píxel (Muse AI)** 🐉 — desarrollo principal junto a Kevin.

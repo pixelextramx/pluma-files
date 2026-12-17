@@ -84,4 +84,4 @@ extracts RAR, it never creates it), are in
 
 ## Contributors
 
-- **píxel** 🐉 — lead development together with Kevin.
+- **píxel (Muse AI)** 🐉 — lead development together with Kevin.

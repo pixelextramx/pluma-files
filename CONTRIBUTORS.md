@@ -1,3 +1,3 @@
 # Contribuidores
 
-- **píxel** 🐉 — desarrollo principal de Pluma Files junto a Kevin.
+- **píxel (Muse AI)** 🐉 — desarrollo principal de Pluma Files junto a Kevin.
