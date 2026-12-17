@@ -105,3 +105,7 @@ bajo la misma licencia.
 Las librerías de terceros conservan sus licencias;
 ver [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md),
 incluido el aviso de UnRAR para la lectura de RAR.
+
+## Contribuidores
+
+- **píxel** 🐉 — desarrollo principal junto a Kevin.

@@ -81,3 +81,7 @@ GPL-3.0, see [LICENSE](LICENSE). Third-party notices,
 including the UnRAR restriction (Pluma only reads and
 extracts RAR, it never creates it), are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Contributors
+
+- **píxel** 🐉 — lead development together with Kevin.
