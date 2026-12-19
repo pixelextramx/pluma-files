@@ -48,6 +48,9 @@ pub use analysis::{
 mod eq;
 pub use eq::{EqEngine, EqParams, BAND_FREQS};
 
+mod decoder;
+pub use decoder::{PlumaDecoder, KIND_FLAC, KIND_MP3};
+
 mod office;
 pub use office::{
     read_office_file, OfficeBlock, OfficeCell, OfficeDocument, OfficeImage, OfficeMerge,

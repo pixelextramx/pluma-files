@@ -189,6 +189,38 @@ class MainActivity : Activity() {
     // Mini-reproductor de música (v0.2.3): firma de lo último
     // pintado, para refrescar solo si cambió canción/estado.
     private var lastMiniSig: String? = null
+    // Beta 90: progreso del mini-reproductor en vivo sin
+    // repintar la pantalla entera.
+    private var miniProgressFill: View? = null
+    private var miniProgressRest: View? = null
+    private var miniTimeView: TextView? = null
+    private val miniTick = object : Runnable {
+        override fun run() {
+            updateMiniProgress()
+            handler.postDelayed(this, 500)
+        }
+    }
+    private fun updateMiniProgress() {
+        val fill = miniProgressFill ?: return
+        val rest = miniProgressRest ?: return
+        if (!MusicSession.started || !MusicEngine.active) return
+        val pos = MusicEngine.currentPositionMs()
+        val dur = MusicEngine.currentDurationMs()
+        val frac = miniProgressFraction(pos, dur)
+        fill.layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT,
+            frac.coerceAtLeast(0.001f)
+        )
+        rest.layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT,
+            (1f - frac).coerceAtLeast(0.001f)
+        )
+        fun fmt(ms: Long) = "%d:%02d".format(
+            java.util.Locale.US, ms / 60000, (ms / 1000) % 60
+        )
+        miniTimeView?.text =
+            if (dur > 0) "${fmt(pos)} / ${fmt(dur)}" else fmt(pos)
+    }
     private val musicListener: () -> Unit = {
         val sig = miniSig()
         if (sig != lastMiniSig) render()
@@ -206,6 +238,9 @@ class MainActivity : Activity() {
     // lector/editor/instalador, auto-actualización y regresar de
     // una carpeta conservan el archivo donde estaba.
     internal var currentListKey: String? = null
+    // Identidad de la última lista renderizada (v1.1.4):
+    // si la destino es otra, arranca arriba del todo.
+    internal var lastListIdentity: String? = null
     internal var currentListIsAlbums = false
     internal val savedAnchors = linkedMapOf<String, ScrollAnchor>()
     internal var loading = false
@@ -299,6 +334,10 @@ class MainActivity : Activity() {
     // de actualizar lo necesitan (ScanPolicy). Una vez
     // pedido, se mantiene al día como siempre.
     internal var scanWanted = false
+    // Restauración de cola guardada ya intentada en
+    // este proceso (v1.1.4: diferida tras el primer
+    // pintado, una sola vez).
+    private var savedQueueRestoreTried = false
 
     // Conteos rápidos de categorías (v0.1.9): salen del índice de
     // Android (MediaStore) y de la caché persistente, para que el
@@ -343,6 +382,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Medición de arranque honesta (v1.1.4): desde la
+        // primera actividad, no desde un proceso que pudo
+        // nacer antes en segundo plano.
+        PlumaPerf.noteActivityStart()
         L.init(this)
         prefs = getSharedPreferences("pluma", Context.MODE_PRIVATE)
         // Los conteos guardados por versiones anteriores a la v0.1.11
@@ -371,12 +414,30 @@ class MainActivity : Activity() {
         // Acceso rápido a carpeta (v1.1.0) desde la pantalla
         // de inicio del teléfono.
         handleOpenPathIntent(intent)
-        // Cola de música guardada (v1.1.0): el mini-reproductor
-        // la ofrece en pausa, donde quedó.
-        if (MusicEngine.queuePaths.isEmpty()) {
-            runCatching {
-                if (MusicEngine.restoreSavedQueue(this)) {
+        // Cola de música guardada (v1.1.0): el
+        // mini-reproductor la ofrece en pausa, donde
+        // quedó. Beta3: se restaura DESPUÉS del primer
+        // pintado, no en onCreate —comprobar que cada
+        // canción de la cola existe (pueden ser cientos)
+        // y crear ExoPlayer + cargar el motor Rust ahí
+        // bloqueaba Inicio en el arranque en frío
+        // (diagnóstico de Kevin en v1.1.4: 30,376 ms).
+        // Inicio pinta primero; el mini-reproductor
+        // aparece enseguida al terminar de restaurar.
+        container.post {
+            if (StartupRules.shouldRestoreSavedQueue(
+                    alreadyTried = savedQueueRestoreTried,
+                    queueEmpty = MusicEngine.queuePaths.isEmpty(),
+                    activityAlive = !isFinishing && !isDestroyed
+                )
+            ) {
+                savedQueueRestoreTried = true
+                val restored = runCatching {
+                    MusicEngine.restoreSavedQueue(this)
+                }.getOrDefault(false)
+                if (restored) {
                     MusicSession.started = true
+                    render()
                 }
             }
         }
@@ -441,6 +502,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        handler.removeCallbacks(miniTick)
+        handler.post(miniTick)
         PlumaDiagnostics.noteZone(L.t("Explorador"))
         if (MusicSession.started) MusicEngine.addListener(musicListener)
         synchronized(favoritesLock) {
@@ -486,7 +549,13 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        if (MusicSession.started) MusicEngine.removeListener(musicListener)
+        handler.removeCallbacks(miniTick)
+        if (MusicSession.started) {
+            // Cola en pausa confirmada en disco antes de
+            // segundo plano (v1.1.4).
+            runCatching { MusicEngine.persistForBackground(this) }
+            MusicEngine.removeListener(musicListener)
+        }
         super.onPause()
     }
 
@@ -895,24 +964,34 @@ class MainActivity : Activity() {
         if (picker == null && compressPicker == null &&
             ScanPolicy.needsIndex(stack.last().kind.name)
         ) ensureScan()
-        // v0.3.2: antes de reconstruir, guardar dónde estaba la
-        // lista; la nueva se restaura sobre su archivo ancla.
+        // Antes de reconstruir, guardar dónde estaba la
+        // lista: el re-render de la misma lista se restaura
+        // sobre su archivo ancla (selección, orden, refresco).
         captureAnchor()
         val returnPath = ReturnAnchor.take()
-        val anchorKey = currentListKey
-        if (returnPath != null && anchorKey != null) {
-            // Volvimos del visor/reproductor/lector/editor: la
-            // lista queda en el archivo actual de esa pantalla,
-            // aunque Kevin haya avanzado a otro (p. ej. deslizando
-            // fotos). La ventana guardada queda para el vecino
-            // más cercano si ese archivo ya no existe.
-            val old = savedAnchors[anchorKey]
-            savedAnchors[anchorKey] = ScrollAnchor(
-                returnPath, old?.index ?: 0, 0,
-                old?.window ?: emptyList(), old?.windowStart ?: 0,
-                old?.grid ?: gridMode
+        // Beta8 (Kevin: «lista siempre arriba al volver»):
+        // navegar a otra carpeta/ventana o volver del
+        // visor/reproductor/lector/editor deja la lista
+        // destino desde el principio, sin restaurar ancla
+        // vieja de esa lista.
+        val destinationIdentity =
+            if (picker != null || compressPicker != null) {
+                pickerListKey()
+            } else {
+                screenListKey(stack.last())
+            }
+        if (listStartsAtTop(
+                lastListIdentity, destinationIdentity,
+                returnPath != null
             )
+        ) {
+            savedAnchors.keys.removeAll {
+                it == destinationIdentity ||
+                    it == "$destinationIdentity|albums" ||
+                    it == "$destinationIdentity|inline-search"
+            }
         }
+        lastListIdentity = destinationIdentity
         currentListView = null
         currentAdapter = null
         currentStatusView = null
@@ -1612,7 +1691,7 @@ class MainActivity : Activity() {
 
     private fun miniSig(): String =
         if (!MusicSession.started || !MusicEngine.active) "off"
-        else "${MusicEngine.currentPath()}|${MusicEngine.isPlaying}|" +
+        else "${MusicEngine.currentPath()}|${MusicEngine.playIntent}|" +
             MusicEngine.currentTitle()
 
     /** Mini-reproductor a juego con la piel promo (v0.3.6):
@@ -1681,6 +1760,12 @@ class MainActivity : Activity() {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
+            miniTimeView = TextView(this@MainActivity).apply {
+                textSize = 11f
+                setTextColor(promo.accent)
+                maxLines = 1
+            }
+            addView(miniTimeView)
         })
         fun miniButton(
             icon: PromoIcon, description: String, action: () -> Unit
@@ -1699,7 +1784,7 @@ class MainActivity : Activity() {
         }
         bar.addView(FrameLayout(this).apply {
             contentDescription =
-                if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
+                if (MusicEngine.playIntent) L.t("Pausar") else L.t("Reproducir")
             isClickable = true
             background = promoPlayCircle(promo)
             layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
@@ -1707,7 +1792,7 @@ class MainActivity : Activity() {
             }
             addView(PromoIconView(
                 this@MainActivity,
-                if (MusicEngine.isPlaying) PromoIcon.PAUSE else PromoIcon.PLAY,
+                if (MusicEngine.playIntent) PromoIcon.PAUSE else PromoIcon.PLAY,
                 promo.onAccent
             ).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(26), dp(26)).apply {
@@ -1722,7 +1807,28 @@ class MainActivity : Activity() {
         bar.addView(miniButton(PromoIcon.CLOSE, L.t("Cerrar reproductor")) {
             MusicEngine.stop(this)
         })
-        return bar
+        // Beta 90: barra de progreso fina bajo el mini,
+        // actualizada en vivo por miniTick.
+        val track = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.argb(70, 255, 255, 255))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3)
+            )
+        }
+        miniProgressFill = View(this).apply {
+            setBackgroundColor(promo.accent)
+        }
+        miniProgressRest = View(this)
+        track.addView(miniProgressFill)
+        track.addView(miniProgressRest)
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        wrapper.addView(bar)
+        wrapper.addView(track)
+        updateMiniProgress()
+        return wrapper
     }
 
 

@@ -36,11 +36,20 @@ data class EqSettings(
         fun clean(v: Float, lo: Float, hi: Float, fallback: Float) =
             if (v.isFinite()) v.coerceIn(lo, hi) else fallback
         val bands = (0 until 10).map {
-            clean(bandsDb.getOrNull(it) ?: 0f, -12f, 12f, 0f)
+            clean(bandsDb.getOrNull(it) ?: 0f, -15f, 15f, 0f)
         }
         return copy(
             preset = preset.take(40).ifBlank { "Personalizado" },
-            preampDb = clean(preampDb, -12f, 12f, 0f),
+            // Beta8: preamp 0..+18 dB, solo hacia arriba
+            // (Kevin: «preamp sin menos, solo que suba»;
+            // un preamp negativo guardado de antes sube
+            // a 0). El extra sobre +12 solo se aplica
+            // según el margen DVC real
+            // (DvcRules.effectivePreampDb en Kotlin y el
+            // mismo recorte en Rust): a volumen alto sin
+            // margen queda en +12 como v1.1.4, sin
+            // distorsión nueva; con margen, sube más.
+            preampDb = clean(preampDb, 0f, 18f, 0f),
             bandsDb = bands,
             bassPct = clean(bassPct, 0f, 100f, 0f),
             treblePct = clean(treblePct, 0f, 100f, 0f),
@@ -264,7 +273,16 @@ object EqCurve {
     fun responseDb(settings: EqSettings, freq: Float): Float {
         val s = settings.sanitized()
         var total = s.preampDb
-        total += shelfDb(freq, 100f, s.bassPct / 100f * 12f, low = true)
+        val bx = s.bassPct / 100f
+        val bassDb = when {
+            bx <= 0.2f -> 12f * bx + 7.2f * bx * (1f - bx)
+            bx <= 0.5f -> 3.552f + (bx - 0.2f) * (9f - 3.552f) / 0.3f
+            else -> 9f + (bx - 0.5f) * (12.8f - 9f) / 0.5f
+        }
+        total += shelfDb(
+            freq, 90f, bassDb,
+            low = true, slope = 0.8f
+        )
         for (i in 0 until 10) {
             val gain = s.bandsDb[i]
             total += when (i) {
@@ -273,8 +291,10 @@ object EqCurve {
                 else -> peakingDb(freq, EQ_BAND_FREQS[i], 0.85f, gain)
             }
         }
+        val tx = s.treblePct / 100f
         total += shelfDb(
-            freq, 8000f, s.treblePct / 100f * 12f, low = false
+            freq, 8000f, 12f * tx + 2.4f * tx * (1f - tx),
+            low = false, slope = 0.8f
         )
         return total
     }
@@ -286,10 +306,17 @@ object EqCurve {
         val w = 2.0 * PI * freq / SAMPLE_RATE
         val cosW = cos(w)
         val cos2W = cos(2.0 * w)
-        val num = b0 * b0 + b1 * b1 + b2 * b2 +
-            2.0 * (b0 * b1 + b1 * b2) * cosW + 2.0 * b0 * b2 * cos2W
-        val den = 1.0 + a1 * a1 + a2 * a2 +
-            2.0 * (a1 + a1 * a2) * cosW + 2.0 * a2 * cos2W
+        // Double de verdad: en Float la cancelación a
+        // frecuencias bajas daba 0 dB con graves medios.
+        val (db0, db1, db2, da1, da2) = listOf(
+            b0.toDouble(), b1.toDouble(), b2.toDouble(),
+            a1.toDouble(), a2.toDouble()
+        )
+        val num = db0 * db0 + db1 * db1 + db2 * db2 +
+            2.0 * (db0 * db1 + db1 * db2) * cosW +
+            2.0 * db0 * db2 * cos2W
+        val den = 1.0 + da1 * da1 + da2 * da2 +
+            2.0 * (da1 + da1 * da2) * cosW + 2.0 * da2 * cos2W
         if (num <= 0.0 || den <= 0.0) return 0f
         return (10.0 * log10(num / den)).toFloat()
     }
@@ -312,10 +339,10 @@ object EqCurve {
     }
 
     private fun shelfDb(
-        freq: Float, corner: Float, gainDb: Float, low: Boolean
+        freq: Float, corner: Float, gainDb: Float, low: Boolean,
+        slope: Float = 0.9f
     ): Float {
         if (kotlin.math.abs(gainDb) < 0.01f) return 0f
-        val slope = 0.9f
         val a = 10f.pow(gainDb / 40f)
         val w = 2f * PI.toFloat() * corner / SAMPLE_RATE
         val cosW = cos(w)

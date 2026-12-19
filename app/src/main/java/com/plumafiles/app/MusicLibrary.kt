@@ -127,13 +127,23 @@ object MusicLibrary {
         val paths: List<String>,
         val names: List<String>,
         val index: Int,
-        val positionMs: Long
+        val positionMs: Long,
+        // Beta 1.1.4 (versionCode 89): artista/álbum y
+        // duración de la actual, para pintar bien al
+        // volver del segundo plano antes de que
+        // ExoPlayer relea los metadatos. Las colas
+        // guardadas por versiones anteriores no los
+        // traen y decodifican con estos valores vacíos.
+        val artist: String = "",
+        val album: String = "",
+        val durationMs: Long = 0L
     )
 
     /**
      * Codifica una [SavedQueue] como un solo String
      * usando [encodeStringList]:
-     * [índice, posiciónMs, nº rutas, rutas..., nombres...].
+     * [índice, posiciónMs, nº rutas, rutas..., nombres...,
+     * artista, álbum, duraciónMs].
      * Los nombres se recortan/rellenan con "" hasta
      * igualar el número de rutas, el índice se ajusta
      * al rango válido y la posición no baja de 0.
@@ -146,12 +156,15 @@ object MusicLibrary {
         }
         val index = queue.index.coerceIn(0, queue.paths.lastIndex)
         val positionMs = queue.positionMs.coerceAtLeast(0L)
-        val fields = ArrayList<String>(3 + queue.paths.size * 2)
+        val fields = ArrayList<String>(6 + queue.paths.size * 2)
         fields.add(index.toString())
         fields.add(positionMs.toString())
         fields.add(queue.paths.size.toString())
         fields.addAll(queue.paths)
         fields.addAll(names)
+        fields.add(queue.artist)
+        fields.add(queue.album)
+        fields.add(queue.durationMs.coerceAtLeast(0L).toString())
         return encodeStringList(fields)
     }
 
@@ -170,11 +183,16 @@ object MusicLibrary {
         val paths = fields.subList(3, 3 + count).toList()
         if (paths.any { it.isBlank() }) return null
         val names = fields.subList(3 + count, 3 + count * 2).toList()
+        val extra = 3 + count * 2
         return SavedQueue(
             paths = paths,
             names = names,
             index = index.coerceIn(0, paths.lastIndex),
-            positionMs = positionMs.coerceAtLeast(0L)
+            positionMs = positionMs.coerceAtLeast(0L),
+            artist = fields.getOrElse(extra) { "" },
+            album = fields.getOrElse(extra + 1) { "" },
+            durationMs = fields.getOrNull(extra + 2)
+                ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
         )
     }
 
@@ -1141,18 +1159,32 @@ object MusicLibrary {
         paths: List<String>,
         names: List<String>,
         index: Int,
-        positionMs: Long
+        positionMs: Long,
+        artist: String = "",
+        album: String = "",
+        durationMs: Long = 0L,
+        commit: Boolean = false
     ) {
         synchronized(lock) {
             val prefs = prefs(context)
             if (paths.isEmpty()) {
-                prefs.edit().remove(KEY_SAVED_QUEUE).apply()
+                val edit = prefs.edit().remove(KEY_SAVED_QUEUE)
+                if (commit) edit.commit() else edit.apply()
                 return
             }
             val encoded = encodeQueue(
-                SavedQueue(paths, names, index, positionMs)
+                SavedQueue(
+                    paths, names, index, positionMs,
+                    artist, album, durationMs
+                )
             )
-            prefs.edit().putString(KEY_SAVED_QUEUE, encoded).apply()
+            val edit = prefs.edit()
+                .putString(KEY_SAVED_QUEUE, encoded)
+            // Al pasar a segundo plano se confirma en
+            // disco: con apply(), si Android mata el
+            // proceso enseguida, la cola podía no llegar
+            // a guardarse y al volver no había qué pintar.
+            if (commit) edit.commit() else edit.apply()
         }
     }
 
@@ -1165,7 +1197,7 @@ object MusicLibrary {
     /** Olvida la cola guardada. */
     fun clearQueue(context: Context) {
         synchronized(lock) {
-            prefs(context).edit().remove(KEY_SAVED_QUEUE).apply()
+            prefs(context).edit().remove(KEY_SAVED_QUEUE).commit()
         }
     }
 }

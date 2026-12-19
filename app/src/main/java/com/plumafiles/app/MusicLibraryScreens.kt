@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadataRetriever
@@ -25,6 +26,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 /**
@@ -771,6 +773,12 @@ class MusicLibraryActivity : Activity() {
         }
     }
 
+    /**
+     * Estadísticas claras (v1.1.4): resumen en tarjetas
+     * grandes, artista top con su porcentaje del total y
+     * top 5 canciones con barra proporcional. Antes eran
+     * cinco filas iguales sin jerarquía.
+     */
     private fun renderStats() {
         val stats = MusicLibrary.stats(this)
         val hours = stats.listenedMs / 3_600_000
@@ -780,24 +788,125 @@ class MusicLibraryActivity : Activity() {
             minutes > 0 -> L.t("{0} min", minutes)
             else -> L.t("Menos de un minuto")
         }
-        contentBox.addView(sectionRow(
-            L.t("Canciones reproducidas"),
-            stats.totalPlays.toString(),
-            interactive = false
-        ) {})
-        contentBox.addView(sectionRow(
-            L.t("Tiempo escuchado"), listened,
-            interactive = false
-        ) {})
+        fun summaryCard(label: String, value: String): View =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(pal.accent, pal.accent2)
+                ).apply { cornerRadius = dp(18).toFloat() }
+                setPadding(dp(10), dp(16), dp(10), dp(16))
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                )
+                contentDescription = "$label, $value"
+                addView(TextView(this@MusicLibraryActivity).apply {
+                    text = value; textSize = 24f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(pal.onAccent); gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                addView(TextView(this@MusicLibraryActivity).apply {
+                    text = label; textSize = 12f
+                    setTextColor(pal.onAccent); gravity = Gravity.CENTER
+                })
+            }
+        contentBox.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+            addView(summaryCard(
+                L.t("Canciones reproducidas"),
+                stats.totalPlays.toString()
+            ))
+            addView(View(this@MusicLibraryActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(10), 1)
+            })
+            addView(summaryCard(L.t("Tiempo escuchado"), listened))
+        })
+        val artistPct = statsPercent(
+            stats.topArtistPlays, stats.totalPlays
+        )
         contentBox.addView(sectionRow(
             L.t("Artista más escuchado"),
             stats.topArtist?.let {
                 "$it · " + if (stats.topArtistPlays == 1) {
                     L.t("1 vez")
-                } else L.t("{0} veces", stats.topArtistPlays)
+                } else L.t("{0} veces", stats.topArtistPlays) +
+                    " · " + L.t("{0}% del total", artistPct)
             } ?: L.t("Todavía ninguno"),
             interactive = false
         ) {})
+        val top = MusicLibrary.mostPlayed(this, 5)
+        if (top.isNotEmpty()) {
+            contentBox.addView(TextView(this).apply {
+                text = L.t("Más escuchadas")
+                textSize = 17f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(pal.text)
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+            })
+            val maxCount = top.maxOf { it.second }
+            top.forEachIndexed { i, (path, count) ->
+                val song = songByPath(path)
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(pal.panel)
+                        setStroke(dp(1).coerceAtLeast(1), pal.panelStroke)
+                    }
+                    setPadding(dp(14), dp(12), dp(16), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(10) }
+                    contentDescription =
+                        "${i + 1}. ${song.title}, " +
+                            L.t("{0} veces", count)
+                }
+                row.addView(TextView(this).apply {
+                    text = "${i + 1}. ${song.title} · " +
+                        if (count == 1) L.t("1 vez")
+                        else L.t("{0} veces", count)
+                    textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(pal.text); maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                val frac = statsBarFraction(count, maxCount)
+                row.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setBackgroundColor(
+                        Color.argb(50, Color.red(pal.accent),
+                            Color.green(pal.accent),
+                            Color.blue(pal.accent))
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(6)
+                    ).apply { topMargin = dp(8) }
+                    addView(View(this@MusicLibraryActivity).apply {
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(pal.accent, pal.accent2)
+                        ).apply { cornerRadius = dp(3).toFloat() }
+                        layoutParams = LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.MATCH_PARENT,
+                            frac.coerceAtLeast(0.001f)
+                        )
+                    })
+                    addView(View(this@MusicLibraryActivity).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.MATCH_PARENT,
+                            (1f - frac).coerceAtLeast(0.001f)
+                        )
+                    })
+                })
+                contentBox.addView(row)
+            }
+        }
         contentBox.addView(sectionRow(
             L.t("Canciones en el teléfono"), songs.size.toString(),
             interactive = false
@@ -925,26 +1034,34 @@ class MusicLibraryActivity : Activity() {
 }
 
 /**
- * Portadas en miniatura para las filas de Música
- * (v1.1.2). Primero la miniatura que Android ya tiene
- * en MediaStore (loadThumbnail sobre la canción, que
- * devuelve su carátula); si la canción no está indexada
- * o no trae, la incrustada del archivo con
- * MediaMetadataRetriever, y en último caso un
- * cover.jpg/folder.jpg de su carpeta. Todo en segundo
- * plano con caché en memoria acotada y fallos
- * recordados: una canción sin portada no se reintenta
- * en cada pintado y queda el icono de nota.
+ * Portadas para Música (v1.1.2; v1.1.4: también respaldo
+ * del reproductor). Primero la miniatura que Android ya
+ * tiene en MediaStore (loadThumbnail sobre la canción,
+ * que devuelve su carátula); si la canción no está
+ * indexada o no trae, la incrustada del archivo con
+ * MediaMetadataRetriever, y en último caso una portada
+ * suelta de su carpeta. Beta9 (captura de Kevin: Creep
+ * sin carátula y «algunas canciones no cargan
+ * carátula»): el reproductor solo leía la portada de
+ * los metadatos de Media3, sin este respaldo, así que
+ * una canción cuya portada Media3 no entrega (o que
+ * BitmapFactory no abre, p. ej. formatos nuevos) se
+ * quedaba sin carátula aunque la lista sí la tuviera.
+ * Ahora la decodificación de bytes/archivo cae a
+ * ImageDecoder si BitmapFactory no puede, y los fallos
+ * de la lista se reintentan pasado un rato en vez de
+ * recordarse para siempre en la sesión.
  */
 internal object SongArtwork {
 
     private const val TARGET_PX = 192
+    private const val RETRY_AFTER_MS = 30_000L
 
     private val cache = object : LruCache<String, Bitmap>(4096) {
         override fun sizeOf(key: String, value: Bitmap): Int =
             (value.byteCount / 1024).coerceAtLeast(1)
     }
-    private val failures = HashSet<String>()
+    private val failures = HashMap<String, Long>()
     private val pool = Executors.newFixedThreadPool(3) { runnable ->
         Thread(runnable, "pluma-portadas").apply { isDaemon = true }
     }
@@ -960,19 +1077,23 @@ internal object SongArtwork {
             return
         }
         synchronized(failures) {
-            if (path in failures) return
+            val failedAt = failures[path]
+            if (failedAt != null &&
+                System.currentTimeMillis() - failedAt < RETRY_AFTER_MS
+            ) return
         }
         val appContext = context.applicationContext
         pool.execute {
             val bmp = runCatching {
-                decode(appContext, path, mediaId)
+                decode(appContext, path, mediaId, TARGET_PX)
             }.getOrNull()
             if (bmp != null) {
                 cache.put(path, bmp)
+                synchronized(failures) { failures.remove(path) }
             } else {
                 synchronized(failures) {
                     if (failures.size > 4096) failures.clear()
-                    failures.add(path)
+                    failures[path] = System.currentTimeMillis()
                 }
             }
             if (bmp != null) {
@@ -988,8 +1109,91 @@ internal object SongArtwork {
         }
     }
 
+    /** Portada grande para el reproductor (v1.1.4):
+     *  misma cadena de respaldo que las miniaturas.
+     *  Llamar en segundo plano. */
+    fun decodeLarge(context: Context, path: String): Bitmap? =
+        runCatching { decode(context, path, null, 512) }
+            .getOrNull()
+
+    /** Decodifica bytes de portada incrustada a
+     *  ≤~[targetPx] px. Si BitmapFactory no abre el
+     *  formato (WebP/HEIF/AVIF y demás según el
+     *  teléfono), ImageDecoder lo intenta; en software
+     *  para que el tema por carátula pueda leer píxeles. */
+    fun decodeBytes(data: ByteArray, targetPx: Int): Bitmap? {
+        if (data.isEmpty()) return null
+        val bounds = BitmapFactory.Options()
+            .apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= targetPx &&
+                bounds.outHeight / (sample * 2) >= targetPx
+            ) sample *= 2
+            BitmapFactory.decodeByteArray(
+                data, 0, data.size,
+                BitmapFactory.Options()
+                    .apply { inSampleSize = sample }
+            )?.let { return it }
+        }
+        return runCatching {
+            val source = ImageDecoder.createSource(
+                ByteBuffer.wrap(data)
+            )
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator =
+                    ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width
+                val h = info.size.height
+                val longest = maxOf(w, h)
+                if (longest > targetPx && longest > 0) {
+                    decoder.setTargetSize(
+                        (w * targetPx / longest).coerceAtLeast(1),
+                        (h * targetPx / longest).coerceAtLeast(1)
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun decodeFile(file: File, targetPx: Int): Bitmap? {
+        val bounds = BitmapFactory.Options()
+            .apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= targetPx &&
+                bounds.outHeight / (sample * 2) >= targetPx
+            ) sample *= 2
+            BitmapFactory.decodeFile(
+                file.path,
+                BitmapFactory.Options()
+                    .apply { inSampleSize = sample }
+            )?.let { return it }
+        }
+        return runCatching {
+            ImageDecoder.decodeBitmap(
+                ImageDecoder.createSource(file)
+            ) { decoder, info, _ ->
+                decoder.allocator =
+                    ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width
+                val h = info.size.height
+                val longest = maxOf(w, h)
+                if (longest > targetPx && longest > 0) {
+                    decoder.setTargetSize(
+                        (w * targetPx / longest).coerceAtLeast(1),
+                        (h * targetPx / longest).coerceAtLeast(1)
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
     private fun decode(
-        context: Context, path: String, mediaId: Long?
+        context: Context, path: String, mediaId: Long?,
+        targetPx: Int
     ): Bitmap? {
         val resolver = context.contentResolver
         val id = mediaId ?: runCatching {
@@ -1009,7 +1213,7 @@ internal object SongArtwork {
             )
             runCatching {
                 resolver.loadThumbnail(
-                    uri, Size(TARGET_PX, TARGET_PX), null
+                    uri, Size(targetPx, targetPx), null
                 )
             }.getOrNull()?.let { return it }
         }
@@ -1024,41 +1228,20 @@ internal object SongArtwork {
                 runCatching { retriever.release() }
             }
         }.getOrNull()
-        if (embedded != null && embedded.isNotEmpty()) {
-            val bounds = BitmapFactory.Options()
-                .apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(
-                embedded, 0, embedded.size, bounds
-            )
-            var sample = 1
-            while (bounds.outWidth / (sample * 2) >= TARGET_PX &&
-                bounds.outHeight / (sample * 2) >= TARGET_PX
-            ) sample *= 2
-            BitmapFactory.decodeByteArray(
-                embedded, 0, embedded.size,
-                BitmapFactory.Options().apply { inSampleSize = sample }
-            )?.let { return it }
+        if (embedded != null) {
+            decodeBytes(embedded, targetPx)?.let { return it }
         }
         // Último recurso: portada suelta en la carpeta.
         val parent = File(path).parentFile ?: return null
         for (name in listOf(
             "cover.jpg", "folder.jpg", "front.jpg",
-            "cover.png", "folder.png"
+            "cover.png", "folder.png", "front.png",
+            "cover.webp", "folder.webp", "front.webp",
+            "album.jpg", "album.png"
         )) {
             val file = File(parent, name)
             if (!file.isFile) continue
-            val bounds = BitmapFactory.Options()
-                .apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.path, bounds)
-            if (bounds.outWidth <= 0) continue
-            var sample = 1
-            while (bounds.outWidth / (sample * 2) >= TARGET_PX &&
-                bounds.outHeight / (sample * 2) >= TARGET_PX
-            ) sample *= 2
-            BitmapFactory.decodeFile(
-                file.path,
-                BitmapFactory.Options().apply { inSampleSize = sample }
-            )?.let { return it }
+            decodeFile(file, targetPx)?.let { return it }
         }
         return null
     }

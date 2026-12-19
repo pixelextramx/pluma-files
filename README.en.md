@@ -2,11 +2,11 @@
 
 **Browse, light as a feather** 🪶
 
-Version **1.1.3** — open source under GPL-3.0
+Version **1.1.4** — open source under GPL-3.0
 (with the UnRAR notice).
 
-A fast, lightweight file explorer for Android: about
-4.8 MB, no ads, no accounts, no internet and no
+A fast, lightweight file explorer for Android: under
+6 MB, no ads, no accounts, no internet and no
 tracking. File engine in **Rust**, UI in **Kotlin**
 views, bridged with UniFFI.
 
@@ -60,6 +60,16 @@ views, bridged with UniFFI.
   exportable backup of favorites and settings,
   configurable hidden files and a shareable crash
   diagnostic without personal paths.
+- **Own audio engine (v1.1.4):** float 32 pipeline
+  with a Rust FLAC/MP3 decoder (Android fallback),
+  direct gain calibrated per output (USB DAC, cable,
+  Bluetooth, speaker), preamp 0 to +18 dB raising the
+  whole song, ±15 dB bands, bass/treble that keep the
+  voice clean, a limiter that only catches peaks,
+  hi-res output when Android grants the direct route,
+  fluid word-by-word lyrics, multi-color cover
+  theming and a widget with cover and progress. No
+  normalizer.
 - **On-disk index (v1.1.3):** whole-phone search,
   Recents and Large files answer instantly when the
   app reopens, without rescanning everything; a

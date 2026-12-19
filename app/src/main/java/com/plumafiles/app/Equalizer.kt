@@ -11,6 +11,8 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -70,12 +72,15 @@ object EqNative {
     external fun eqReset(handle: Long)
 
     @JvmStatic
+    external fun eqLimiterGrDb(handle: Long): Float
+
+    @JvmStatic
     external fun eqSetParams(
         handle: Long, enabled: Int, preampDb: Float,
         b0: Float, b1: Float, b2: Float, b3: Float, b4: Float,
         b5: Float, b6: Float, b7: Float, b8: Float, b9: Float,
         bassPct: Float, treblePct: Float, limiter: Int,
-        balance: Float, widthPct: Float
+        balance: Float, widthPct: Float, dvcHeadroomDb: Float
     )
 
     @JvmStatic
@@ -104,6 +109,20 @@ class PlumaEqProcessor : BaseAudioProcessor() {
     var settings: EqSettings = EqSettings()
         private set
 
+    /** Margen DVC vigente (v1.1.4): lo pone DvcGain. */
+    @Volatile
+    var dvcHeadroomDb: Float = 0f
+        private set
+
+    fun setDvcHeadroom(db: Float) {
+        dvcHeadroomDb = db.coerceIn(0f, 30f)
+        synchronized(lock) {
+            if (handle != 0L && EqNative.available) {
+                runCatching { pushParams(handle, settings) }
+            }
+        }
+    }
+
     /**
      * Estado real del motor para que la pantalla lo enseñe y
      * un fallo no pase en silencio (v0.3.27: el EQ no
@@ -123,6 +142,15 @@ class PlumaEqProcessor : BaseAudioProcessor() {
     var lastError: String? = null
         private set
 
+    /**
+     * Reducción de ganancia actual del limitador en dB
+     * positivos (0 = no interviene), leída del motor Rust
+     * tras cada bloque. Auditoría v1.1.4: GR visible.
+     */
+    @Volatile
+    var limiterGrDb: Float = 0f
+        private set
+
     /** Aplica ajustes nuevos al vuelo, sonando o en pausa. */
     fun update(newSettings: EqSettings) {
         settings = newSettings.sanitized()
@@ -139,8 +167,82 @@ class PlumaEqProcessor : BaseAudioProcessor() {
             h, if (s.enabled) 1 else 0, s.preampDb,
             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9],
             s.bassPct, s.treblePct, if (s.limiter) 1 else 0,
-            s.balance, s.widthPct
+            s.balance, s.widthPct, dvcHeadroomDb
         )
+    }
+
+    /**
+     * Motor float v1.1.4: prepara el EQ Rust para PCM float
+     * de este formato. Lo llama FloatAudioSink al configurar.
+     */
+    fun configureFloat(rate: Int, channelCount: Int) {
+        onConfigure(
+            AudioProcessor.AudioFormat(
+                rate, channelCount, C.ENCODING_PCM_FLOAT
+            )
+        )
+        if (!passthrough) {
+            activeFormat = "$rate Hz · float 32 · " +
+                if (channelCount == 2) L.t("estéreo")
+                else L.t("{0} canales", channelCount)
+        }
+    }
+
+    /**
+     * Procesa un bloque float en el sitio (motor v1.1.4).
+     * Apagado, el bypass en Rust no toca ni un byte.
+     */
+    fun processFloatInPlace(buffer: java.nio.ByteBuffer) {
+        val remaining = buffer.remaining()
+        if (remaining == 0 || passthrough || handle == 0L) return
+        synchronized(lock) {
+            runCatching {
+                val address = Pointer.nativeValue(
+                    Native.getDirectBufferPointer(buffer)
+                )
+                if (address != 0L) {
+                    val result = EqNative.eqProcess(
+                        handle, address, remaining,
+                        C.ENCODING_PCM_FLOAT
+                    )
+                    if (result == 1) {
+                        processedBlocks++
+                        lastError = null
+                        limiterGrDb = runCatching {
+                            EqNative.eqLimiterGrDb(handle)
+                        }.getOrDefault(0f)
+                    } else {
+                        lastError = L.t("formato PCM no procesado")
+                    }
+                }
+            }.onFailure { lastError = it.javaClass.simpleName }
+        }
+    }
+
+    /**
+     * Vacía memorias de filtros y anillo del limitador.
+     * Lo llama FloatAudioSink al saltar/vaciar/reconfigurar:
+     * sin esto, tras un seek salían ~2 ms de audio viejo
+     * del lookahead (defecto real de la auditoría v1.1.4).
+     */
+    fun resetState() {
+        synchronized(lock) {
+            if (handle != 0L && EqNative.available) {
+                runCatching { EqNative.eqReset(handle) }
+            }
+            limiterGrDb = 0f
+        }
+    }
+
+    /**
+     * Ruta no PCM (paso directo comprimido): el EQ no
+     * procesa y la pantalla no debe seguir diciendo
+     * «Activo float» de la canción anterior.
+     */
+    fun markPassthrough() {
+        passthrough = true
+        activeFormat = null
+        limiterGrDb = 0f
     }
 
     override fun onConfigure(
@@ -210,6 +312,9 @@ class PlumaEqProcessor : BaseAudioProcessor() {
                     if (result == 1) {
                         processedBlocks++
                         lastError = null
+                        limiterGrDb = runCatching {
+                            EqNative.eqLimiterGrDb(handle)
+                        }.getOrDefault(0f)
                     } else {
                         lastError = L.t("formato PCM no procesado")
                     }
@@ -268,6 +373,11 @@ object PlumaEq {
         crossfadeProcessor.update(settings)
     }
 
+    fun setDvcHeadroom(db: Float) {
+        processor.setDvcHeadroom(db)
+        crossfadeProcessor.setDvcHeadroom(db)
+    }
+
     /** Carga los ajustes guardados y los deja sonando. */
     fun loadAndApply(context: Context): EqSettings {
         val prefs = context.getSharedPreferences("pluma", Context.MODE_PRIVATE)
@@ -280,6 +390,17 @@ object PlumaEq {
         val prefs = context.getSharedPreferences("pluma", Context.MODE_PRIVATE)
         EqSettingsStore.save(prefs, settings)
         updateAll(settings)
+        // Encender el EQ sonando arranca el DVC al vuelo;
+        // apagarlo lo detiene y restaura el volumen de
+        // Kevin (antes el sistema quedaba al máximo con
+        // atenuación aunque el EQ ya no procesara).
+        if (settings.enabled && MusicEngine.isPlaying) {
+            DvcGain.start(context)
+            MusicEngine.refreshVolumes()
+        } else if (!settings.enabled) {
+            DvcGain.stop(context)
+            MusicEngine.refreshVolumes()
+        }
     }
 }
 
@@ -298,6 +419,14 @@ class EqualizerActivity : Activity() {
     private lateinit var preampSlider: VerticalEqSlider
     private var updatingUi = false
     private var powerToggleUpdater: ((Boolean) -> Unit)? = null
+    private var limiterStatusView: TextView? = null
+    private val statusHandler = Handler(Looper.getMainLooper())
+    private val statusTick = object : Runnable {
+        override fun run() {
+            refreshStatus()
+            statusHandler.postDelayed(this, 500)
+        }
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -315,6 +444,49 @@ class EqualizerActivity : Activity() {
         } catch (e: Throwable) {
             recordPlumaDiagnostic(this, L.t("pantalla del ecualizador"), e)
             finish()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        statusHandler.removeCallbacks(statusTick)
+        statusHandler.post(statusTick)
+    }
+
+    override fun onPause() {
+        statusHandler.removeCallbacks(statusTick)
+        super.onPause()
+    }
+
+    /** Estado real en vivo del limitador (GR) y del
+     *  preamp efectivo. Beta8: sin subtítulo bajo
+     *  «Ecualizador» (Kevin marcó la línea
+     *  Activo/Hz/float/salida: «eso se va»). */
+    private fun refreshStatus() {
+        val proc = PlumaEq.processor
+        val effectivePreamp = DvcRules.effectivePreampDb(
+            settings.preampDb, proc.dvcHeadroomDb
+        )
+        limiterStatusView?.text = if (
+            settings.enabled &&
+            effectivePreamp < settings.preampDb - 0.05f
+        ) {
+            // Beta8: el extra de preamp espera margen DVC;
+            // decirlo en vez de que el deslizador parezca
+            // no hacer nada a volumen alto.
+            L.t(
+                "Preamp efectivo {0} dB por margen",
+                String.format(Locale.US, "%+.0f", effectivePreamp)
+            )
+        } else if (!settings.limiter) {
+            L.t("Protege contra saturación al subir bandas")
+        } else if (proc.limiterGrDb > 0.05f) {
+            L.t(
+                "Reduciendo {0} dB ahora",
+                String.format(Locale.US, "%.1f", proc.limiterGrDb)
+            )
+        } else {
+            L.t("Sin reducción ahora")
         }
     }
 
@@ -390,21 +562,6 @@ class EqualizerActivity : Activity() {
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(pal.text)
             })
-            addView(TextView(this@EqualizerActivity).apply {
-                // Estado real del motor (v0.3.27): si el audio
-                // ya pasó por Rust se dice con qué formato; si
-                // algo falló, se dice también. Nada de fallos
-                // mudos como el de la salida float.
-                val proc = PlumaEq.processor
-                text = when {
-                    proc.lastError != null -> proc.lastError
-                    proc.processedBlocks > 0 && proc.activeFormat != null ->
-                        L.t("Activo · {0}", proc.activeFormat)
-                    else -> L.t("Ajusta el sonido a tu gusto")
-                }
-                textSize = 13f
-                setTextColor(pal.accent)
-            })
         })
         header.addView(eqToggle(
             label = L.t("Ecualizador encendido"),
@@ -459,7 +616,8 @@ class EqualizerActivity : Activity() {
             ).apply { topMargin = dp(12) }
         }
         preampSlider = VerticalEqSlider(
-            this, pal, L.t("Preamp"), L.t("Preamp")
+            this, pal, L.t("Preamp"), L.t("Preamp"),
+            minDb = 0f, maxDb = 18f
         ) { value ->
             if (!updatingUi) {
                 apply(settings.copy(preampDb = value), manual = true)
@@ -472,7 +630,8 @@ class EqualizerActivity : Activity() {
         for (i in 0 until 10) {
             val slider = VerticalEqSlider(
                 this, pal, EQ_BAND_LABELS[i],
-                L.t("Banda {0}", EQ_BAND_LABELS[i])
+                L.t("Banda {0}", EQ_BAND_LABELS[i]),
+                minDb = -15f, maxDb = 15f
             ) { value ->
                 if (!updatingUi) {
                     val bands = settings.bandsDb.toMutableList()
@@ -536,6 +695,7 @@ class EqualizerActivity : Activity() {
                 setTextColor(pal.text)
             })
             addView(TextView(this@EqualizerActivity).apply {
+                limiterStatusView = this
                 text = L.t("Protege contra saturación al subir bandas")
                 textSize = 13f
                 setTextColor(pal.muted)
@@ -776,12 +936,16 @@ class VerticalEqSlider(
     private val pal: PromoPalette,
     private val label: String,
     private val description: String,
+    // Preamp 0..+18 dB solo hacia arriba (v1.1.4);
+    // bandas ±15 dB.
+    private val minDb: Float = -12f,
+    private val maxDb: Float = 12f,
     private val onChange: (Float) -> Unit
 ) : View(context) {
 
     var value: Float = 0f
         set(v) {
-            field = v.coerceIn(-12f, 12f)
+            field = v.coerceIn(minDb, maxDb)
             contentDescription = "$description, ${formatDb(field)}"
             invalidate()
         }
@@ -809,7 +973,7 @@ class VerticalEqSlider(
     private fun valueToY(v: Float): Float {
         val top = trackTop()
         val bottom = trackBottom()
-        val fraction = (12f - v) / 24f
+        val fraction = (maxDb - v) / (maxDb - minDb)
         return top + fraction * (bottom - top)
     }
 
@@ -817,7 +981,7 @@ class VerticalEqSlider(
         val top = trackTop()
         val bottom = trackBottom()
         val fraction = ((y - top) / (bottom - top)).coerceIn(0f, 1f)
-        return 12f - fraction * 24f
+        return maxDb - fraction * (maxDb - minDb)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -926,12 +1090,12 @@ class VerticalEqSlider(
         action: Int, arguments: Bundle?
     ): Boolean = when (action) {
         AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> {
-            value = (value + 1f).coerceAtMost(12f)
+            value = (value + 1f).coerceAtMost(maxDb)
             onChange(value)
             true
         }
         AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> {
-            value = (value - 1f).coerceAtLeast(-12f)
+            value = (value - 1f).coerceAtLeast(minDb)
             onChange(value)
             true
         }
@@ -965,7 +1129,7 @@ class EqCurveView(
         val top = dp(14)
         val bottom = height - dp(24)
         if (right <= left || bottom <= top) return
-        val rangeDb = 15f
+        val rangeDb = 21f
         fun xFor(freq: Float): Float {
             val minLog = ln(20f)
             val maxLog = ln(20_000f)

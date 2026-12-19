@@ -304,8 +304,54 @@ fun formatPlumaPerf(
     appendLine("---")
 }
 
+/**
+ * Arranque en frío honesto (v1.1.4, diagnóstico de
+ * Kevin en v1.1.4: 30,376 ms contra 135 ms antes). La
+ * medición salía de Application.onCreate, pero el
+ * proceso puede nacer mucho antes de que Kevin abra
+ * la app (widget, servicio de música, Android Auto):
+ * ese tiempo en segundo plano no es arranque y
+ * inflaba la cifra a ~30 s. Si la primera actividad
+ * llega tarde respecto al proceso, se mide desde la
+ * actividad; si llega enseguida, desde el proceso
+ * (arranque en frío de verdad). Regla pura probada.
+ */
+object StartupRules {
+    /** Si la actividad tarda más que esto desde que
+     *  nació el proceso, el proceso ya estaba vivo en
+     *  segundo plano y no cuenta como arranque. */
+    const val PROCESS_PRESTART_MS = 2_000L
+
+    fun coldStartMs(
+        appStartMs: Long,
+        activityStartMs: Long,
+        firstRenderMs: Long
+    ): Long {
+        val from = if (activityStartMs > 0L &&
+            activityStartMs - appStartMs > PROCESS_PRESTART_MS
+        ) {
+            activityStartMs
+        } else {
+            appStartMs
+        }
+        return (firstRenderMs - from).coerceAtLeast(0L)
+    }
+
+    /** La cola guardada se restaura DESPUÉS del primer
+     *  pintado (v1.1.4): comprobar que cada canción
+     *  existe y crear ExoPlayer + motor Rust en
+     *  onCreate bloqueaba Inicio. Solo una vez por
+     *  proceso y solo si no hay ya una cola sonando. */
+    fun shouldRestoreSavedQueue(
+        alreadyTried: Boolean,
+        queueEmpty: Boolean,
+        activityAlive: Boolean
+    ): Boolean = !alreadyTried && queueEmpty && activityAlive
+}
+
 object PlumaPerf {
     @Volatile private var appStartMs: Long = 0L
+    @Volatile private var activityStartMs: Long = 0L
     @Volatile private var firstRenderDone = false
     @Volatile private var firstScanDone = false
     @Volatile private var coldStartMs: Long? = null
@@ -315,6 +361,14 @@ object PlumaPerf {
             appStartMs = System.currentTimeMillis()
     }
 
+    /** Primera actividad visible (MainActivity): con
+     *  esto la medición distingue arranque en frío de
+     *  proceso ya vivo en segundo plano (v1.1.4). */
+    fun noteActivityStart() {
+        if (activityStartMs == 0L)
+            activityStartMs = System.currentTimeMillis()
+    }
+
     private fun heapMb(): Pair<Long, Long> {
         val rt = Runtime.getRuntime()
         val used = (rt.totalMemory() - rt.freeMemory()) / 1048576
@@ -322,21 +376,34 @@ object PlumaPerf {
     }
 
     private fun append(context: Context, entry: String) {
-        try {
-            val file = plumaDiagnosticFile(context)
-            val previous = if (file.isFile) file.readText() else ""
-            file.writeText((previous + entry).takeLast(12000))
-        } catch (e: Throwable) {
-            // Medir nunca puede estorbar a la app.
-        }
+        // Beta3: el txt se escribe en segundo plano.
+        // noteFirstRender corre en el hilo principal
+        // dentro de render(); leer/escribir el archivo
+        // ahí podía frenar el primer pintado si el
+        // almacenamiento venía lento.
+        val app = context.applicationContext
+        Thread {
+            try {
+                val file = plumaDiagnosticFile(app)
+                val previous =
+                    if (file.isFile) file.readText() else ""
+                file.writeText(
+                    (previous + entry).takeLast(12000)
+                )
+            } catch (e: Throwable) {
+                // Medir nunca puede estorbar a la app.
+            }
+        }.start()
     }
 
     fun noteFirstRender(context: Context) {
         if (firstRenderDone) return
         firstRenderDone = true
         noteAppStart()
-        coldStartMs =
-            (System.currentTimeMillis() - appStartMs).coerceAtLeast(0)
+        coldStartMs = StartupRules.coldStartMs(
+            appStartMs, activityStartMs,
+            System.currentTimeMillis()
+        )
         val (used, max) = heapMb()
         append(
             context, formatPlumaPerf(
@@ -725,12 +792,28 @@ fun resolveAnchorIndex(anchor: ScrollAnchor, newPaths: List<String>): Int {
 }
 
 /**
- * Archivo al que debe volver la lista al regresar de otra
- * pantalla (v0.3.2): si en el visor Kevin avanzó a otra foto (o
- * en el reproductor a otro video/canción, o guardó una copia en
- * el editor), al volver la lista queda en ese archivo. Viaja en
- * memoria, como ListHandoff; MainActivity lo consume al
- * renderizar de vuelta.
+ * Beta8 (Kevin: «al salir de carpeta o ventana, archivos
+ * se vean desde el principio; lista siempre arriba al
+ * volver»): la lista destino arranca arriba cuando se
+ * navega a otra lista (entrar/salir de carpeta, categoría,
+ * álbum, selector) o se vuelve de otra pantalla
+ * (visor/reproductor/lector/editor). Solo el re-render de
+ * la MISMA lista (selección, orden, refresco, búsqueda en
+ * línea) conserva el ancla y el sitio donde estaba.
+ */
+fun listStartsAtTop(
+    previousIdentity: String?,
+    destinationIdentity: String,
+    returnedFromOtherScreen: Boolean
+): Boolean = returnedFromOtherScreen ||
+    (previousIdentity != null &&
+        previousIdentity != destinationIdentity)
+
+/**
+ * Marca de regreso de otra pantalla (visor, reproductor,
+ * lector, editor, música): desde v1.1.4 ya no ancla la
+ * lista en ese archivo; avisa a MainActivity para que la
+ * lista vuelva arriba del todo, como pidió Kevin.
  */
 object ReturnAnchor {
     @Volatile private var path: String? = null
@@ -1026,7 +1109,7 @@ val IMAGE_EXTS = setOf(
     "avif", "svg", "ico"
 )
 val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v", "ts")
-val AUDIO_EXTS = setOf("mp3", "flac", "wav", "ogg", "m4a", "aac", "opus", "wma")
+val AUDIO_EXTS = AudioFormatRules.MUSIC_EXTS
 val DOC_EXTS = setOf(
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md",
     "odt", "ods", "odp", "rtf", "csv", "json", "epub"

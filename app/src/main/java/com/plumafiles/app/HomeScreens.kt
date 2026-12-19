@@ -366,9 +366,8 @@ private fun MainActivity.accessRow(icon: PromoIcon, title: String, subtitle: Str
         text = L.t(subtitle); textSize = 13f; setTextColor(pal.muted)
     })
     row.addView(texts)
-    row.addView(PromoIconView(this, PromoIcon.NEXT, pal.muted).apply {
-        layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
-    })
+    // Sin icono play/flecha al final (v1.1.4, Kevin:
+    // sobra en los Accesos de Inicio).
     row.contentDescription = "${L.t(title)}, ${L.t(subtitle)}"
     row.minimumHeight = dp(56)
     row.setOnClickListener { action() }
@@ -644,7 +643,11 @@ private fun MainActivity.confirmApplyBackup(backup: PlumaBackup) {
             EqSettingsStore.save(prefs, backup.eqSettings)
             backup.eqCustom?.let { EqSettingsStore.saveCustom(prefs, it) }
             if (MusicSession.started) {
-                runCatching { PlumaEq.updateAll(backup.eqSettings) }
+                // apply(), no updateAll(): si el respaldo trae
+                // el EQ apagado sonando, el DVC debe parar y
+                // restaurar el volumen (v1.1.4); si lo trae
+                // encendido, arrancar.
+                runCatching { PlumaEq.apply(this, backup.eqSettings) }
             }
             synchronized(favoritesLock) {
                 favorites.clear()

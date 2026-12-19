@@ -38,6 +38,10 @@ app/src/main/java/com/plumafiles/app/PullRefresh.kt
 app/src/main/java/com/plumafiles/app/SearchModel.kt
 app/src/main/java/com/plumafiles/app/SearchIndex.kt
 app/src/main/java/com/plumafiles/app/PlaybackModel.kt
+app/src/main/java/com/plumafiles/app/FloatPcm.kt
+app/src/main/java/com/plumafiles/app/DvcModel.kt
+app/src/main/java/com/plumafiles/app/DecoderModel.kt
+app/src/main/java/com/plumafiles/app/HiResModel.kt
 app/src/main/java/com/plumafiles/app/ListDiff.kt
 app/src/main/java/com/plumafiles/app/AudioOutputModel.kt
 app/src/main/java/com/plumafiles/app/VideoHoldModel.kt
@@ -46,6 +50,8 @@ app/src/main/java/com/plumafiles/app/Tags.kt
 app/src/main/java/com/plumafiles/app/MusicLibrary.kt
 app/src/main/java/com/plumafiles/app/FastScroll.kt
 app/src/main/java/com/plumafiles/app/ThumbQueue.kt
+app/src/main/java/com/plumafiles/app/PlayerPolish.kt
+app/src/main/java/com/plumafiles/app/AudioMetaModel.kt
 app/src/test/java/com/plumafiles/app/PlumaUnitTest.kt"
 
 CACHE="$HOME/.gradle/caches/modules-2/files-2.1"

@@ -23,6 +23,8 @@ UnRAR al final.
 
 - **UniFFI 0.33** (Mozilla, puente Rust↔Kotlin):
   MPL-2.0.
+- **Symphonia 0.5** (decodificador FLAC/MP3 en Rust):
+  MPL-2.0.
 - **zip 9.9**: MIT.
 - **sevenz-rust2 0.28** y lzma-rust2: Apache-2.0.
 - **unrar / unrar_sys 0.5.8** (envoltura Rust):

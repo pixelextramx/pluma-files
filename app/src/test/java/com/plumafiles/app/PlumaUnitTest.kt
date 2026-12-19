@@ -96,6 +96,14 @@ fun main() {
     eq("varios borrados cae al vecino más cercano",
         deletedMany[resolveAnchorIndex(anchor, deletedMany)], "/f/102.jpg")
     eq("lista vacía", resolveAnchorIndex(anchor, emptyList()), 0)
+    // Beta8: lista siempre arriba al volver/navegar;
+    // misma lista conserva el sitio.
+    check("lista arriba al salir de carpeta",
+        listStartsAtTop("FOLDER|a|/a", "FOLDER|raiz|/", false) &&
+            listStartsAtTop("HOME|Inicio|", "FOLDER|a|/a", false) &&
+            listStartsAtTop("FOLDER|a|/a", "FOLDER|a|/a", true) &&
+            !listStartsAtTop("FOLDER|a|/a", "FOLDER|a|/a", false) &&
+            !listStartsAtTop(null, "FOLDER|a|/a", false))
     eq("ancla de lista vacía",
         makeScrollAnchor(emptyList(), 0, 0, false).path, null)
     eq("índice fuera de rango se acota",
@@ -627,6 +635,20 @@ fun main() {
     eq("bits 24", pcmBitsLabel(21), "24 bits")
     eq("44.1 kHz", sampleRateLabel(44100), "44.1 kHz")
     eq("48 kHz", sampleRateLabel(48000), "48 kHz")
+    // Beta7 Audio: sin extensión y descripción FLAC/MP3.
+    eq("audio sin extensión", AudioMetaModel.displayName("Golden.flac"), "Golden")
+    eq("audio puntos en nombre", AudioMetaModel.displayName("a.b.MP3"), "a.b")
+    eq("descripción FLAC", AudioMetaModel.subtitle("flac", 192000, 194000), "FLAC · 192 kHz · 3:14")
+    eq("descripción MP3", AudioMetaModel.subtitle("mp3", 44100, 65000), "MP3 · 44.1 kHz · 1:05")
+    eq("descripción no FLAC/MP3", AudioMetaModel.subtitle("aac", 48000, 65000), null)
+    val flacHead = ByteArray(42)
+    "fLaC".toByteArray().copyInto(flacHead)
+    flacHead[18] = (48000 ushr 12).toByte()
+    flacHead[19] = (48000 ushr 4).toByte()
+    flacHead[20] = ((48000 and 0xf) shl 4).toByte()
+    eq("FLAC tasa cabecera", AudioMetaModel.parseFlacSampleRate(flacHead), 48000)
+    eq("MP3 tasa cabecera", AudioMetaModel.parseMp3SampleRate(
+        byteArrayOf(0xff.toByte(), 0xfb.toByte(), 0x90.toByte(), 0)), 44100)
 
     println("Lector Office (v0.3.15)")
     check("docx abre en Pluma",
@@ -781,15 +803,15 @@ fun main() {
     println("Ecualizador en Rust (v0.3.26)")
     check("preajustes con 10 bandas en rango",
         EQ_PRESETS.all { it.bandsDb.size == 10 &&
-            it.bandsDb.all { b -> b in -12f..12f } &&
-            it.preampDb in -12f..12f })
+            it.bandsDb.all { b -> b in -15f..15f } &&
+            it.preampDb in 0f..18f })
     eq("preajustes pedidos por Kevin",
         EQ_PRESETS.map { it.preset },
         listOf("Plano", "Rock", "Pop", "Jazz", "Clásica",
             "Electrónica", "Hip hop", "Graves+", "Agudos+",
             "Vocal", "Acústica"))
     val eqAjuste = EqSettings(
-        enabled = true, preset = "Personalizado", preampDb = -3f,
+        enabled = true, preset = "Personalizado", preampDb = 3f,
         bandsDb = listOf(8f, 7f, 5f, 3f, 1f, 0f, -1f, 2f, 4f, 6f),
         bassPct = 72f, treblePct = 58f, limiter = true,
         balance = -20f, widthPct = 130f
@@ -806,8 +828,9 @@ fun main() {
         rockViejo?.preampDb == 0f, "(obtuvo=$rockViejo)")
     val personalizado = EqSettings.parse(
         "2;1;Personalizado;-3.0;0,0,0,0,0,0,0,0,0,0;0.0;0.0;1;0.0;100.0")
-    check("personalizado conserva su preamp",
-        personalizado?.preampDb == -3f, "(obtuvo=$personalizado)")
+    // Beta8: preamp sin menos; un -3 guardado sube a 0.
+    check("personalizado preamp negativo sube a 0",
+        personalizado?.preampDb == 0f, "(obtuvo=$personalizado)")
     // v0.3.38: preajuste viejo guardado migra solo a la
     // versión suave; tocado a mano no se toca.
     val rockGuardado = EqSettings(
@@ -837,7 +860,25 @@ fun main() {
         EqSettings.parse("hola Kevin"), null)
     check("ecualizador fuera de rango se recorta",
         EqSettings(bandsDb = List(10) { 99f }, preampDb = 99f)
-            .sanitized().bandsDb.all { it == 12f })
+            .sanitized().bandsDb.all { it == 15f })
+    // Beta8: preamp 0..+18 dB, solo hacia arriba; el
+    // extra sobre +12 solo se aplica según el margen
+    // DVC real.
+    check("preamp recorta a +18 y conserva +18",
+        EqSettings(preampDb = 99f).sanitized().preampDb == 18f &&
+            EqSettings(preampDb = 18f).sanitized().preampDb == 18f &&
+            EqSettings(preampDb = -99f).sanitized().preampDb == 0f &&
+            EqSettings.parse(EqSettings(preampDb = 18f)
+                .serialize())?.preampDb == 18f)
+    check("preamp efectivo según margen DVC",
+        DvcRules.effectivePreampDb(18f, 0f) == 12f &&
+            DvcRules.effectivePreampDb(18f, 3f) == 15f &&
+            DvcRules.effectivePreampDb(18f, 6f) == 18f &&
+            DvcRules.effectivePreampDb(18f, 30f) == 18f &&
+            DvcRules.effectivePreampDb(15f, 0f) == 12f &&
+            DvcRules.effectivePreampDb(12f, 0f) == 12f &&
+            DvcRules.effectivePreampDb(-6f, 0f) == 0f &&
+            DvcRules.effectivePreampDb(18f, Float.NaN) == 12f)
     check("curva plana en cero",
         kotlin.math.abs(EqCurve.responseDb(EqSettings(), 1000f)) < 0.01f)
     val curvaBoost = EqCurve.responseDb(
@@ -860,6 +901,314 @@ fun main() {
     eq("respaldo con ecualizador ida y vuelta",
         parsePlumaBackupJson(buildPlumaBackupJson(respaldoEq, "0.3.26")),
         respaldoEq)
+
+    println("DVC v1.1.4")
+    check("dvc atenuación -6 dB es la mitad",
+        kotlin.math.abs(DvcRules.attenuationLinear(-6f) - 0.501f) < 0.01f)
+    check("dvc margen parejo hasta 30 dB",
+        DvcRules.headroomDb(-24f) == 24f &&
+            DvcRules.headroomDb(-40f) == 30f &&
+            DvcRules.headroomDb(-15f) == 15f &&
+            DvcRules.headroomDb(-9f) == 9f &&
+            DvcRules.headroomDb(3f) == 0f)
+    check("dvc solo con margen",
+        DvcRules.shouldEngage(10, 15) &&
+            !DvcRules.shouldEngage(15, 15) &&
+            !DvcRules.shouldEngage(0, 15))
+    check("dvc bajar volumen traslada el paso",
+        DvcRules.adjustedSavedIndex(10, 14, 15) == 9 &&
+            DvcRules.adjustedSavedIndex(1, 0, 15) == 0)
+    check("dvc curva según salida real, no altavoz",
+        DvcRules.chooseDeviceType(
+            listOf(2, 8), listOf(8, 3, 2), 2) == 8 &&
+            DvcRules.chooseDeviceType(
+                listOf(2), listOf(8, 3, 2), 2) == 2 &&
+            DvcRules.chooseDeviceType(
+                emptyList(), listOf(8), 2) == 2)
+    check("dvc resto solo si sigue al máximo",
+        DvcRules.shouldRestoreLeftover(15, 15, 10) &&
+            !DvcRules.shouldRestoreLeftover(12, 15, 10) &&
+            !DvcRules.shouldRestoreLeftover(15, 15, -1) &&
+            !DvcRules.shouldRestoreLeftover(15, 15, 16) &&
+            !DvcRules.shouldRestoreLeftover(0, 0, 0))
+
+    // Beta5: calibración por salida. Curva de ejemplo
+    // tipo DAC USB: pasos de 1.5 dB arriba, más grandes
+    // abajo, mute en -infinito como reporta Android.
+    println("DVC calibración por salida (v1.1.4)")
+    val curvaUsb = DvcRules.sanitizeCurve(
+        listOf(
+            Float.NEGATIVE_INFINITY, -42f, -36f, -31f,
+            -27f, -24f, -21f, -18.5f, -16f, -13.5f,
+            -11f, -8.5f, -6f, -4f, -1.5f, 0f
+        ), 15)
+    check("dvc curva se normaliza al máximo en 0 dB",
+        curvaUsb != null && curvaUsb[15] == 0f &&
+            curvaUsb[14] == -1.5f && curvaUsb[10] == -11f)
+    check("dvc curva mute queda en el piso, no en 0",
+        curvaUsb != null &&
+            curvaUsb[0] == DvcRules.MIN_CURVE_DB)
+    check("dvc curva monótona aunque mida raro",
+        DvcRules.sanitizeCurve(
+            listOf(-30f, -20f, -25f, 0f), 3
+        ) == listOf(-30f, -20f, -20f, 0f))
+    check("dvc curva plana no es calibración",
+        DvcRules.sanitizeCurve(List(16) { 0f }, 15) == null &&
+            DvcRules.sanitizeCurve(
+                listOf(-0.5f, -0.2f, 0f), 2) == null)
+    check("dvc curva inválida se rechaza",
+        DvcRules.sanitizeCurve(listOf(-10f, 0f), 15) == null &&
+            DvcRules.sanitizeCurve(
+                listOf(-10f, Float.NaN, 0f), 2) == null &&
+            DvcRules.sanitizeCurve(
+                listOf(-10f, Float.POSITIVE_INFINITY), 1
+            ) == null &&
+            DvcRules.sanitizeCurve(emptyList(), 0) == null)
+    check("dvc curva guardada ida y vuelta",
+        curvaUsb != null &&
+            DvcRules.decodeCurve(
+                DvcRules.encodeCurve(curvaUsb, 15), 15
+            ) == curvaUsb)
+    check("dvc curva se invalida si cambia el máximo",
+        curvaUsb != null &&
+            DvcRules.decodeCurve(
+                DvcRules.encodeCurve(curvaUsb, 15), 25
+            ) == null &&
+            DvcRules.decodeCurve("basura", 15) == null &&
+            DvcRules.decodeCurve(null, 15) == null &&
+            DvcRules.encodeCurve(curvaUsb, 25) == null)
+    check("dvc atenuación calibrada manda sobre aproximación",
+        curvaUsb != null &&
+            DvcRules.curveDbAt(curvaUsb, 10, 15) == -11f &&
+            DvcRules.approxAttenuationDb(10, 15) > -8f &&
+            DvcRules.curveDbAt(curvaUsb, 10, 25) == null &&
+            DvcRules.curveDbAt(null, 10, 15) == null)
+    check("dvc margen calibrado parejo hasta 30 dB",
+        curvaUsb != null &&
+            DvcRules.headroomDb(
+                DvcRules.curveDbAt(curvaUsb, 5, 15)!!
+            ) == 24f &&
+            DvcRules.headroomDb(
+                DvcRules.curveDbAt(curvaUsb, 1, 15)!!
+            ) == 30f)
+    check("dvc aproximación mute es piso, no todo volumen",
+        DvcRules.approxAttenuationDb(0, 15) ==
+            DvcRules.MIN_CURVE_DB &&
+            DvcRules.approxAttenuationDb(15, 15) == 0f)
+    // Aparcado un paso bajo el máximo con la
+    // atenuación compensando ese paso exacto: la
+    // sonoridad pedida y el margen no cambian, pero
+    // ambas teclas se detectan.
+    val estadoBase = if (curvaUsb != null) {
+        DvcRules.stateForSavedIndex(10, 15, curvaUsb)
+    } else {
+        null
+    }
+    check("dvc aparca un paso bajo el máximo compensado",
+        estadoBase != null && estadoBase.parkedIndex == 14 &&
+            estadoBase.intendedDb == -11f &&
+            estadoBase.attenuationDb == -9.5f &&
+            DvcRules.headroomDb(estadoBase.intendedDb) == 11f)
+    // Paso chico: cada pulsación vale el paso de la
+    // curva al nivel de Kevin (2.5 dB a su nivel), en
+    // ambas direcciones, y bajar+subir regresa exacto.
+    val pasoAbajo = if (curvaUsb != null) {
+        DvcRules.translateVolumeChange(
+            10, 13, 14, 15, curvaUsb, -11f)
+    } else {
+        null
+    }
+    check("dvc paso chico baja en dB de su nivel",
+        pasoAbajo != null &&
+            pasoAbajo.move == DvcMove.USER_STEP &&
+            pasoAbajo.savedIndex == 9 &&
+            pasoAbajo.intendedDb == -13.5f &&
+            pasoAbajo.parkedIndex == 14 &&
+            pasoAbajo.attenuationDb == -12f)
+    val pasoArriba = if (curvaUsb != null && pasoAbajo != null) {
+        DvcRules.translateVolumeChange(
+            pasoAbajo.savedIndex, 15, pasoAbajo.parkedIndex,
+            15, curvaUsb, pasoAbajo.intendedDb)
+    } else {
+        null
+    }
+    check("dvc subir regresa exacto, sin trinquete",
+        pasoArriba != null &&
+            pasoArriba.move == DvcMove.USER_STEP &&
+            pasoArriba.savedIndex == 10 &&
+            pasoArriba.intendedDb == -11f)
+    check("dvc dos pasos de golpe bajan dos niveles",
+        curvaUsb != null &&
+            DvcRules.translateVolumeChange(
+                10, 12, 14, 15, curvaUsb, -11f
+            ).let {
+                it.move == DvcMove.USER_STEP &&
+                    it.savedIndex == 8 &&
+                    it.intendedDb == -16f
+            })
+    check("dvc subir hasta el máximo aparca al máximo",
+        curvaUsb != null &&
+            DvcRules.translateVolumeChange(
+                14, 15, 14, 15, curvaUsb, -1.5f
+            ).let {
+                it.savedIndex == 15 &&
+                    it.intendedDb == 0f &&
+                    it.parkedIndex == 15 &&
+                    it.attenuationDb == 0f
+            } &&
+            DvcRules.translateVolumeChange(
+                15, 14, 15, 15, curvaUsb, 0f
+            ).let {
+                it.savedIndex == 14 &&
+                    it.intendedDb == -1.5f &&
+                    it.parkedIndex == 14
+            })
+    // Bug v1.1.4 «al activar EQ baja a los milisegundos»:
+    // si aparcar no pega en el DAC, current sigue en el
+    // índice guardado. Eso no es una bajada de Kevin:
+    // reintento y luego desenganche, sin corromper el
+    // guardado ni la atenuación en ningún tick.
+    check("dvc aparcado que no pega no corrompe",
+        curvaUsb != null &&
+            DvcRules.translateVolumeChange(
+                10, 10, 14, 15, curvaUsb, -11f,
+                parkVerified = false, parkFailures = 0
+            ).let {
+                it.move == DvcMove.PARK_RETRY &&
+                    it.savedIndex == 10 &&
+                    it.intendedDb == -11f &&
+                    it.attenuationDb == -9.5f
+            } &&
+            DvcRules.translateVolumeChange(
+                10, 10, 14, 15, curvaUsb, -11f,
+                parkVerified = false, parkFailures = 1
+            ).let {
+                it.move == DvcMove.PARK_FAILED &&
+                    it.savedIndex == 10 &&
+                    it.intendedDb == -11f
+            })
+    // Caída grande a otro índice (slider, perilla del
+    // DAC, reseteo): re-baseline a ese índice, sin
+    // aplicar el delta sobre el guardado viejo.
+    check("dvc caída grande re-baselinea sin corromper",
+        curvaUsb != null &&
+            DvcRules.translateVolumeChange(
+                10, 5, 14, 15, curvaUsb, -11f,
+                parkVerified = true
+            ).let {
+                it.move == DvcMove.REBASELINE &&
+                    it.savedIndex == 5 &&
+                    it.intendedDb == -24f &&
+                    it.parkedIndex == 14 &&
+                    it.attenuationDb == -22.5f
+            } &&
+            DvcRules.translateVolumeChange(
+                10, 10, 14, 15, curvaUsb, -11f,
+                parkVerified = true
+            ).let {
+                it.move == DvcMove.REBASELINE &&
+                    it.savedIndex == 10 &&
+                    it.intendedDb == -11f
+            })
+    check("dvc sin curva paso chico por índice",
+        DvcRules.translateVolumeChange(
+            10, 13, 14, 15, null,
+            DvcRules.approxAttenuationDb(10, 15)
+        ).let {
+            it.move == DvcMove.USER_STEP &&
+                it.savedIndex == 9 &&
+                it.intendedDb ==
+                    DvcRules.approxAttenuationDb(9, 15)
+        })
+    // Índices de arriba empatados en dB: la tecla no
+    // queda muerta, salta al siguiente valor distinto.
+    val curvaEmpate = DvcRules.sanitizeCurve(
+        listOf(-40f, -20f, -10f, 0f, 0f), 4)
+    check("dvc paso de 0 dB no deja la tecla muerta",
+        curvaEmpate != null &&
+            DvcRules.translateVolumeChange(
+                2, 2, 3, 4, curvaEmpate, -10f
+            ).let {
+                it.savedIndex == 1 &&
+                    it.intendedDb == -20f
+            })
+    check("dvc resto solo donde quedó aparcado",
+        DvcRules.shouldRestoreLeftover(14, 15, 10, 14) &&
+            !DvcRules.shouldRestoreLeftover(15, 15, 10, 14) &&
+            !DvcRules.shouldRestoreLeftover(10, 15, 10, 14) &&
+            DvcRules.shouldRestoreLeftover(15, 15, 10))
+    check("dvc atenuación no pasa de 0 ni del piso",
+        DvcRules.applyVolumeDeltaDb(-1f, 5f, -60f) == 0f &&
+            DvcRules.applyVolumeDeltaDb(-59f, -5f, -60f) ==
+                -60f &&
+            DvcRules.applyVolumeDeltaDb(
+                Float.NaN, -1f, -60f).isNaN())
+    check("dvc índice cercano empate baja, no sube",
+        curvaUsb != null &&
+            DvcRules.nearestIndexForDb(curvaUsb, -12.25f) == 9 &&
+            DvcRules.nearestIndexForDb(curvaUsb, 0f) == 15 &&
+            DvcRules.nearestIndexForDb(curvaUsb, -99f) == 0)
+    check("dvc clave por identidad de salida",
+        DvcRules.calibrationKey(11, "UGREEN CM721", "") ==
+            DvcRules.calibrationKey(
+                11, "  ugreen   cm721 ", null) &&
+            DvcRules.calibrationKey(11, "UGREEN CM721", "") !=
+                DvcRules.calibrationKey(11, "Otro DAC", "") &&
+            DvcRules.calibrationKey(11, "UGREEN CM721", "") !=
+                DvcRules.calibrationKey(8, "UGREEN CM721", "") &&
+            DvcRules.calibrationKey(11, null, null) ==
+                DvcRules.calibrationKey(11, "", "") &&
+            DvcRules.calibrationKey(8, "Audífonos", "AA:BB") !=
+                DvcRules.calibrationKey(8, "Audífonos", "CC:DD"))
+    check("dvc salida USB se reconoce, otra no",
+        DvcRules.isUsbOutput(DvcRules.TYPE_USB_DEVICE) &&
+            DvcRules.isUsbOutput(DvcRules.TYPE_USB_HEADSET) &&
+            DvcRules.isUsbOutput(DvcRules.TYPE_USB_ACCESSORY) &&
+            !DvcRules.isUsbOutput(8) &&
+            !DvcRules.isUsbOutput(2) &&
+            !DvcRules.isUsbOutput(3))
+    val curvaGraves50 = EqCurve.responseDb(
+        EqSettings(bassPct = 50f), 60f)
+    check("curva graves 50 con cuerpo en 60 Hz",
+        curvaGraves50 > 3.5f, "(obtuvo=$curvaGraves50)")
+
+    // Beta DVC pulida: atenuación en muestras float con
+    // rampa (Media3 ignora setVolume con el mismo valor).
+    run {
+        val buf = java.nio.ByteBuffer.allocateDirect(32)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until 4) {
+            buf.putFloat(i * 8, 1f)
+            buf.putFloat(i * 8 + 4, -1f)
+        }
+        buf.position(0)
+        buf.limit(32)
+        FloatPcm.scaleFloatInPlace(buf, 2, 1f, 0.5f)
+        check("dvc rampa en muestras llega a la atenuación",
+            buf.getFloat(24) == 0.5f &&
+                buf.getFloat(28) == -0.5f &&
+                buf.position() == 0 && buf.limit() == 32)
+        val plano = java.nio.ByteBuffer.allocateDirect(8)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        plano.putFloat(0, 0.25f)
+        plano.putFloat(4, -0.25f)
+        plano.position(0)
+        plano.limit(8)
+        FloatPcm.scaleFloatInPlace(plano, 2, 1f, 1f)
+        check("dvc ganancia 1 no toca las muestras",
+            plano.getFloat(0) == 0.25f && plano.getFloat(4) == -0.25f)
+    }
+
+    check("bandas ±15 conservan y recortan",
+        EqSettings(bandsDb = List(10) { 15f }).sanitized().bandsDb.all { it == 15f } &&
+            EqSettings(bandsDb = List(10) { -99f }).sanitized().bandsDb.all { it == -15f })
+    check("hi-res solo float sobre 48 kHz sin offload",
+        HiResRules.shouldRequest(96000, 4, false, false) &&
+            !HiResRules.shouldRequest(48000, 4, false, false) &&
+            !HiResRules.shouldRequest(96000, 2, false, false) &&
+            !HiResRules.shouldRequest(96000, 4, false, true) &&
+            HiResRules.label(96000, true, false) == "hi-res directo" &&
+            HiResRules.label(96000, false, true) == "hi-res no concedido")
 
     println("Crossfade (v0.3.28)")
     eq("crossfade por defecto 3 s", CrossfadeRules.DEFAULT_SECONDS, 3)
@@ -1030,6 +1379,35 @@ fun main() {
         perfTxt.contains("96 de 512 MB"))
     check("rendimiento sin rutas",
         !perfTxt.contains("/storage/"))
+    // Arranque v1.1.4 (diagnóstico Kevin v1.1.4: 30,376 ms
+    // contra 135 ms): proceso nacido antes en segundo
+    // plano no infla la medición, y la cola guardada se
+    // restaura tras el primer pintado, una sola vez.
+    check("arranque v1.1.4: frío real se mide del proceso",
+        StartupRules.coldStartMs(
+            appStartMs = 1000, activityStartMs = 1100,
+            firstRenderMs = 1235) == 235L)
+    check("arranque v1.1.4: proceso previo no infla a 30 s",
+        StartupRules.coldStartMs(
+            appStartMs = 1000, activityStartMs = 31000,
+            firstRenderMs = 31135) == 135L)
+    check("arranque v1.1.4: sin actividad se mide del proceso",
+        StartupRules.coldStartMs(
+            appStartMs = 1000, activityStartMs = 0,
+            firstRenderMs = 1135) == 135L)
+    check("arranque v1.1.4: cola se restaura una vez tras pintar",
+        StartupRules.shouldRestoreSavedQueue(
+            alreadyTried = false, queueEmpty = true,
+            activityAlive = true) &&
+            !StartupRules.shouldRestoreSavedQueue(
+                alreadyTried = true, queueEmpty = true,
+                activityAlive = true) &&
+            !StartupRules.shouldRestoreSavedQueue(
+                alreadyTried = false, queueEmpty = false,
+                activityAlive = true) &&
+            !StartupRules.shouldRestoreSavedQueue(
+                alreadyTried = false, queueEmpty = true,
+                activityAlive = false))
 
     // Humo de reproducción (v0.3.32, punto 16): la regla
     // verificable de cada entrega que toque Music.kt.
@@ -1127,11 +1505,123 @@ fun main() {
             durationMs = 180000, fadeSeconds = 3,
             hasNext = true) ==
             PlaybackCoordinatorRules.TickAction.FINISH_FADE)
-    check("coordinador: foco del reproductor salvo tras empalme",
-        PlaybackCoordinatorRules.focusOwner(false) ==
-            PlaybackCoordinatorRules.FocusOwner.PLAYER &&
-        PlaybackCoordinatorRules.focusOwner(true) ==
-            PlaybackCoordinatorRules.FocusOwner.MANUAL)
+    // Cola v1.1.4: quitar fácil sin perder la actual.
+    check("cola v1.1.4: quitar anterior corre índice, misma canción",
+        QueueEditRules.removeDecision(10, 4, 2) ==
+            QueueEditRules.RemoveDecision(
+                QueueEditRules.RemoveAction.KEEP_CURRENT, 3))
+    check("cola v1.1.4: quitar posterior no toca índice",
+        QueueEditRules.removeDecision(10, 4, 7) ==
+            QueueEditRules.RemoveDecision(
+                QueueEditRules.RemoveAction.KEEP_CURRENT, 4))
+    check("cola v1.1.4: quitar la que suena salta a siguiente",
+        QueueEditRules.removeDecision(10, 4, 4) ==
+            QueueEditRules.RemoveDecision(
+                QueueEditRules.RemoveAction.SKIP_TO_NEXT, 4))
+    check("cola v1.1.4: quitar última sonando salta a anterior",
+        QueueEditRules.removeDecision(10, 9, 9) ==
+            QueueEditRules.RemoveDecision(
+                QueueEditRules.RemoveAction.SKIP_TO_PREVIOUS, 8))
+    check("cola v1.1.4: quitar la única detiene",
+        QueueEditRules.removeDecision(1, 0, 0) ==
+            QueueEditRules.RemoveDecision(
+                QueueEditRules.RemoveAction.STOP, -1))
+    check("cola v1.1.4: índices inválidos no quitan nada",
+        QueueEditRules.removeDecision(10, 4, 10) == null &&
+            QueueEditRules.removeDecision(0, 0, 0) == null &&
+            QueueEditRules.removeDecision(10, -1, 0) == null)
+
+    // Foco único dueño (v1.1.4, error grave WhatsApp en
+    // v1.1.4): secuencia notificación -> cerrar -> foco
+    // de vuelta, sin bucle play/pausa.
+    run {
+        // Sonando con foco ganado; llega WhatsApp (duck):
+        // baja volumen, sigue sonando, botón estable.
+        var d = AudioFocusRules.onLossDuck(AudioFocusRules.State.GAINED, false)
+        check("foco v1.1.4: notificación duck sin pausar",
+            d.action == AudioFocusRules.Action.DUCK &&
+                d.state == AudioFocusRules.State.DUCKED &&
+                d.duckFactor == 0.25f && !d.resumeOnGain)
+        check("foco v1.1.4: botón estable en duck",
+            AudioFocusRules.playIntent(playWhenReady = true, resumeOnGain = false))
+        // Duck repetido: nada.
+        d = AudioFocusRules.onLossDuck(d.state, d.resumeOnGain)
+        check("foco v1.1.4: duck repetido no hace nada",
+            d.action == AudioFocusRules.Action.NONE && d.duckFactor == 0.25f)
+        // Kevin cierra la notificación sonando: vuelve el
+        // foco, solo restaura volumen, NO reanuda (ya
+        // sonaba) y no se re-pide el foco.
+        d = AudioFocusRules.onGain(AudioFocusRules.State.DUCKED, false)
+        check("foco v1.1.4: cerrar notificación solo des-duck",
+            d.action == AudioFocusRules.Action.UNDUCK &&
+                d.state == AudioFocusRules.State.GAINED && d.duckFactor == 1f)
+        // GAIN duplicado (el que trababa en v1.1.4): nada.
+        d = AudioFocusRules.onGain(d.state, d.resumeOnGain)
+        check("foco v1.1.4: gain duplicado sin bucle",
+            d.action == AudioFocusRules.Action.NONE &&
+                d.state == AudioFocusRules.State.GAINED)
+        check("foco v1.1.4: play con foco no re-pide foco",
+            AudioFocusRules.onUserPlay(AudioFocusRules.State.GAINED, false).action ==
+                AudioFocusRules.Action.NONE &&
+                AudioFocusRules.onUserPlay(AudioFocusRules.State.DUCKED, false).action ==
+                    AudioFocusRules.Action.NONE)
+        // Transitorio (llamada/nota de voz): pausa y
+        // reanuda una sola vez al volver.
+        d = AudioFocusRules.onLossTransient(AudioFocusRules.State.GAINED, false, wantsToPlay = true)
+        check("foco v1.1.4: transitorio pausa con reanudar",
+            d.action == AudioFocusRules.Action.PAUSE_FOR_FOCUS && d.resumeOnGain)
+        check("foco v1.1.4: botón estable en transitorio",
+            AudioFocusRules.playIntent(playWhenReady = false, resumeOnGain = true))
+        // Transitorio repetido no pisa el reanudar.
+        d = AudioFocusRules.onLossTransient(d.state, d.resumeOnGain, wantsToPlay = false)
+        check("foco v1.1.4: transitorio repetido conserva reanudar",
+            d.action == AudioFocusRules.Action.NONE && d.resumeOnGain)
+        d = AudioFocusRules.onGain(d.state, d.resumeOnGain)
+        check("foco v1.1.4: gain tras transitorio reanuda una vez",
+            d.action == AudioFocusRules.Action.RESUME && !d.resumeOnGain &&
+                d.state == AudioFocusRules.State.GAINED)
+        check("foco v1.1.4: segundo gain ya no reanuda",
+            AudioFocusRules.onGain(d.state, d.resumeOnGain).action == AudioFocusRules.Action.NONE)
+        // Kevin pausa durante el transitorio: al volver
+        // el foco no arranca sola.
+        val paused = AudioFocusRules.onUserPause()
+        check("foco v1.1.4: pausa de Kevin cancela reanudar",
+            paused.action == AudioFocusRules.Action.ABANDON && !paused.resumeOnGain &&
+                AudioFocusRules.onGain(paused.state, paused.resumeOnGain).action ==
+                    AudioFocusRules.Action.NONE)
+        // Pérdida permanente: pausa sin reanudar.
+        d = AudioFocusRules.onLoss()
+        check("foco v1.1.4: pérdida permanente sin reanudar",
+            d.action == AudioFocusRules.Action.PAUSE_PERMANENT &&
+                d.state == AudioFocusRules.State.NONE && !d.resumeOnGain &&
+                d.duckFactor == 1f)
+        // Play sin foco o en transitorio sí pide foco.
+        check("foco v1.1.4: play sin foco pide foco",
+            AudioFocusRules.onUserPlay(AudioFocusRules.State.NONE, false).action ==
+                AudioFocusRules.Action.REQUEST_AND_PLAY &&
+                AudioFocusRules.onUserPlay(AudioFocusRules.State.TRANSIENT_LOST, true).action ==
+                    AudioFocusRules.Action.REQUEST_AND_PLAY)
+        // Duck sin foco no inventa duck que restaurar.
+        check("foco v1.1.4: duck sin foco se ignora",
+            AudioFocusRules.onLossDuck(AudioFocusRules.State.NONE, false).let {
+                it.action == AudioFocusRules.Action.NONE && it.duckFactor == 1f
+            })
+        // Humo secuencia completa WhatsApp x3: nunca
+        // PAUSE ni RESUME, solo duck/des-duck.
+        var state = AudioFocusRules.State.GAINED
+        var resume = false
+        var stable = true
+        repeat(3) {
+            val duck = AudioFocusRules.onLossDuck(state, resume)
+            state = duck.state; resume = duck.resumeOnGain
+            if (duck.action != AudioFocusRules.Action.DUCK) stable = false
+            val gain = AudioFocusRules.onGain(state, resume)
+            state = gain.state; resume = gain.resumeOnGain
+            if (gain.action != AudioFocusRules.Action.UNDUCK) stable = false
+        }
+        check("humo foco v1.1.4: WhatsApp x3 sin play/pausa",
+            stable && state == AudioFocusRules.State.GAINED)
+    }
     check("coordinador: fallo de reserva cancela empalme",
         PlaybackCoordinatorRules.errorAction(
             failedIsStandby = true, alreadyRetried = false,
@@ -1546,6 +2036,11 @@ fun main() {
         SmartShuffleRules.previousInOrder(listOf(2, 0, 1), 1), 0)
     eq("fin del orden inteligente",
         SmartShuffleRules.nextInOrder(listOf(2, 0, 1), 1), -1)
+    // Beta8: Siguiente al final del orden envuelve.
+    check("aleatorio siguiente envuelve al final",
+        SmartShuffleRules.wrapNextIndex(listOf(1, 2, 0), 1) == 2 &&
+            SmartShuffleRules.wrapNextIndex(listOf(1), 1) == -1 &&
+            SmartShuffleRules.wrapNextIndex(emptyList(), 0) == -1)
     // La otra implementación (MusicLibrary) coincide en la
     // promesa: actual primero y sin repetir artista.
     val smartLib = MusicLibrary.smartShuffleOrder(artists, 0, 42L)
@@ -1563,6 +2058,25 @@ fun main() {
     check("fundido reanudar sube a completo",
         PauseFadeRules.fadeInFactor(PauseFadeRules.STEPS) == 1f &&
             PauseFadeRules.fadeInFactor(1) > 0f)
+    // Beta4: fundido de pausa más suave (600 ms coseno):
+    // primer paso casi completo (sin escalón), mitad en
+    // ~0.71 y monótono en ambos sentidos.
+    check("fundido pausa v1.1.4 suave y monótono",
+        PauseFadeRules.STEPS * PauseFadeRules.STEP_MS >= 500 &&
+            PauseFadeRules.fadeOutFactor(1) > 0.99f &&
+            PauseFadeRules.fadeInFactor(1) < 0.07f &&
+            kotlin.math.abs(
+                PauseFadeRules.fadeOutFactor(PauseFadeRules.STEPS / 2)
+                    - 0.7071f) < 0.01f &&
+            (1 until PauseFadeRules.STEPS).all {
+                PauseFadeRules.fadeOutFactor(it) >=
+                    PauseFadeRules.fadeOutFactor(it + 1) &&
+                PauseFadeRules.fadeInFactor(it) <=
+                    PauseFadeRules.fadeInFactor(it + 1)
+            },
+        "(out1=${PauseFadeRules.fadeOutFactor(1)} " +
+            "in1=${PauseFadeRules.fadeInFactor(1)} " +
+            "mid=${PauseFadeRules.fadeOutFactor(PauseFadeRules.STEPS / 2)})")
     // Cola guardada y listas: ida y vuelta con rutas raras.
     val weird = listOf("/a/b c.mp3", "/x\ny.flac", "«ñ».mp3")
     eq("lista codificada ida y vuelta",
@@ -1578,6 +2092,67 @@ fun main() {
         ), savedQueue)
     check("cola corrupta devuelve null",
         MusicLibrary.decodeQueue("basura") == null)
+    // Segundo plano sin reproducir (v1.1.4 89): la cola
+    // guardada conserva artista/álbum/duración para no
+    // pintar «Artista desconocido» al volver, y una
+    // cola vieja sin esos campos sigue decodificando.
+    val savedWithMeta = MusicLibrary.SavedQueue(
+        weird, listOf("a", "b", "c"), 2, 54321L,
+        "Artista", "Álbum", 180000L
+    )
+    eq("cola guardada con metadatos ida y vuelta",
+        MusicLibrary.decodeQueue(
+            MusicLibrary.encodeQueue(savedWithMeta)
+        ), savedWithMeta)
+    val legacyQueue = MusicLibrary.encodeStringList(
+        listOf("1", "999", "2", "/a.mp3", "/b.flac", "a", "b")
+    )
+    eq("cola guardada vieja sin metadatos decodifica",
+        MusicLibrary.decodeQueue(legacyQueue),
+        MusicLibrary.SavedQueue(
+            listOf("/a.mp3", "/b.flac"), listOf("a", "b"),
+            1, 999L
+        ))
+    check("volver con reproductor sano se conserva",
+        PlaybackRestoreRules.action(
+            queueSize = 249, playerItemCount = 249,
+            playerState = PlaybackRestoreRules.STATE_READY,
+            playerIndex = 25, hasSavedQueue = true
+        ) == PlaybackRestoreRules.Action.KEEP)
+    check("volver con reproductor vacío recarga memoria",
+        PlaybackRestoreRules.action(
+            queueSize = 249, playerItemCount = 0,
+            playerState = PlaybackRestoreRules.STATE_IDLE,
+            playerIndex = -1, hasSavedQueue = true
+        ) == PlaybackRestoreRules.Action.RELOAD_IN_MEMORY)
+    check("volver con cola terminada recarga memoria",
+        PlaybackRestoreRules.action(
+            queueSize = 249, playerItemCount = 249,
+            playerState = PlaybackRestoreRules.STATE_ENDED,
+            playerIndex = 248, hasSavedQueue = true
+        ) == PlaybackRestoreRules.Action.RELOAD_IN_MEMORY)
+    check("proceso recreado restaura cola guardada",
+        PlaybackRestoreRules.action(
+            queueSize = 0, playerItemCount = 0,
+            playerState = null, playerIndex = -1,
+            hasSavedQueue = true
+        ) == PlaybackRestoreRules.Action.RESTORE_SAVED)
+    check("sin cola ni guardada no inventa canción",
+        PlaybackRestoreRules.action(
+            queueSize = 0, playerItemCount = 0,
+            playerState = null, playerIndex = -1,
+            hasSavedQueue = false
+        ) == PlaybackRestoreRules.Action.NONE)
+    eq("índice pintado usa el recordado si player da -1",
+        PlaybackRestoreRules.displayIndex(-1, 249, 25), 25)
+    eq("posición pintada no cae a cero al recargar",
+        PlaybackRestoreRules.displayPositionMs(
+            0L, 54321L, 180000L
+        ), 54321L)
+    eq("posición pintada no pasa la duración",
+        PlaybackRestoreRules.displayPositionMs(
+            0L, 999999L, 180000L
+        ), 180000L)
     // Barra rápida: fracción <-> índice y burbuja de fecha.
     eq("barra rápida inicio", FastScrollMath.indexForFraction(100, 0f), 0)
     eq("barra rápida final", FastScrollMath.indexForFraction(100, 1f), 99)
@@ -1878,6 +2453,260 @@ fun main() {
             SearchIndex.load(file, root, now), items)
         dir.deleteRecursively()
     }
+
+    // Motor float v1.1.4: conversión PCM a float 32.
+    run {
+        fun buf(bytes: ByteArray) =
+            java.nio.ByteBuffer.wrap(bytes)
+        // 16 bits: 16384 -> 0.5, -32768 -> -1.
+        val in16 = buf(byteArrayOf(0, 0x40, 0, -128))
+        val out16 = FloatPcm.toFloatBuffer(in16, 2, 1)
+        check("float desde 16 bits 0.5",
+            kotlin.math.abs(out16.getFloat(0) - 0.5f) < 0.001f)
+        check("float desde 16 bits -1",
+            kotlin.math.abs(out16.getFloat(4) + 1f) < 0.001f)
+        // 24 bits: 0x400000 -> 0.5 sin bajar a 16 bits
+        // (un valor con bits bajos sobrevive).
+        val in24 = buf(byteArrayOf(1, 0, 0x40))
+        val out24 = FloatPcm.toFloatBuffer(in24, 21, 1)
+        check("float desde 24 bits conserva detalle",
+            out24.getFloat(0) > 0.5f && out24.getFloat(0) < 0.500001f)
+        // Float pasa idéntico.
+        val f = java.nio.ByteBuffer.allocate(8)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putFloat(0.25f).putFloat(-0.75f)
+        f.flip()
+        val outF = FloatPcm.toFloatBuffer(f, 4, 2)
+        check("float pasa idéntico",
+            outF.getFloat(0) == 0.25f && outF.getFloat(4) == -0.75f)
+        check("float codificación desconocida vacía",
+            FloatPcm.toFloatBuffer(buf(byteArrayOf(1, 2)), 999, 2)
+                .remaining() == 0)
+        check("float resto parcial se ignora",
+            FloatPcm.toFloatBuffer(buf(byteArrayOf(0, 0x40, 9)), 2, 1)
+                .remaining() == 4)
+        // Auditoría v1.1.4: vectores de cada codificación.
+        fun one(bytes: ByteArray, encoding: Int): Float =
+            FloatPcm.toFloatBuffer(buf(bytes), encoding, 1).getFloat(0)
+        check("float desde 8 bits extremos",
+            one(byteArrayOf(0), 3) == -1f &&
+                kotlin.math.abs(one(byteArrayOf(-1), 3) - 127f / 128f) < 0.001f)
+        check("float desde 16 bits BE",
+            one(byteArrayOf(0x40, 0), 268435456) == 0.5f)
+        check("float desde 24 bits BE",
+            one(byteArrayOf(0x40, 0, 0), 1342177280) == 0.5f &&
+                one(byteArrayOf(-128, 0, 0), 1342177280) == -1f)
+        check("float desde 32 bits LE y BE",
+            one(byteArrayOf(0, 0, 0, 0x40), 22) == 0.5f &&
+                one(byteArrayOf(0x40, 0, 0, 0), 1610612736) == 0.5f &&
+                one(byteArrayOf(0, 0, 0, -128), 22) == -1f)
+        // Multicanal: cuadros completos, orden intacto.
+        val multi = FloatPcm.toFloatBuffer(
+            buf(byteArrayOf(0, 0x40, 0, -64, 0, 0x20, 0, 0)), 2, 2)
+        check("float multicanal orden y cuadros",
+            multi.remaining() == 16 &&
+                multi.getFloat(0) == 0.5f &&
+                multi.getFloat(4) == -0.5f &&
+                multi.getFloat(8) == 0.25f &&
+                multi.getFloat(12) == 0f)
+        // Buffer reutilizable: misma instancia si cabe,
+        // contenido pisado y límites correctos; crece solo
+        // cuando el bloque no cabe.
+        val reuse1 = FloatPcm.toFloatBufferInto(
+            buf(byteArrayOf(0, 0x40, 0, -64)), 2, 1, null)
+        val cap1 = reuse1.capacity()
+        val reuse2 = FloatPcm.toFloatBufferInto(
+            buf(byteArrayOf(0, 0x20)), 2, 1, reuse1)
+        check("float buffer reutilizado sin asignar",
+            reuse2 === reuse1 && reuse2.capacity() == cap1 &&
+                reuse2.remaining() == 4 && reuse2.getFloat(0) == 0.25f)
+        val reuse3 = FloatPcm.toFloatBufferInto(
+            buf(ByteArray(64) { 0 }), 2, 1, reuse2)
+        check("float buffer crece solo si no cabe",
+            reuse3 !== reuse2 && reuse3.remaining() == 128)
+    }
+
+
+    // Beta 90: pulido del reproductor.
+    run {
+        val line = LyricLine(1000, "hola mundo", listOf(
+            LyricWord(1000, 0, 4), LyricWord(2000, 5, 10)))
+        check("letra avance palabra mitad",
+            kotlin.math.abs(
+                lyricWordProgress(line, 0, 1500) - 0.5f) < 0.001f)
+        check("letra avance palabra acotado",
+            lyricWordProgress(line, 0, 500) == 0f &&
+                lyricWordProgress(line, 1, 9999, 3000) == 1f)
+        // Portada blanca con motivo rojo: manda el rojo.
+        val pixels = IntArray(100) { 0xFFFFFFFF.toInt() }
+        for (i in 0 until 35) pixels[i] = 0xFFE02020.toInt()
+        val theme = coverTheme(pixels, dark = true)!!
+        fun red(c: Int) = (c shr 16) and 0xFF
+        fun green(c: Int) = (c shr 8) and 0xFF
+        check("tema carátula se nota rojo",
+            red(theme.top) > green(theme.top) + 40 &&
+                red(theme.accent) > 180)
+        check("tema carátula legible oscuro",
+            red(theme.bottom) < 90)
+        val light = coverTheme(pixels, dark = false)!!
+        check("tema carátula claro pastel vivo",
+            red(light.top) > 200 && green(light.top) < red(light.top))
+        // Beta1: varios colores dominantes ponderados.
+        fun blue(c: Int) = c and 0xFF
+        // Discovery: negro/cromo dominan, acentos vivos
+        // verde/amarillo/naranja/rojo entran como paradas.
+        val disco = IntArray(1000) { 0xFF0A0A0A.toInt() }
+        for (i in 550 until 800) disco[i] = 0xFFC0C0C0.toInt()
+        val accents = listOf(0xFF00C000.toInt(), 0xFFF0D000.toInt(),
+            0xFFF07000.toInt(), 0xFFE02020.toInt())
+        accents.forEachIndexed { k, c ->
+            for (i in 800 + k * 50 until 850 + k * 50) disco[i] = c
+        }
+        val discoTheme = coverTheme(disco, dark = true)!!
+        fun hueish(c: Int): String = when {
+            red(c) > green(c) + 30 && green(c) > blue(c) + 30 -> "naranja"
+            red(c) > 120 && green(c) > 120 && blue(c) < 80 -> "amarillo"
+            green(c) > red(c) + 40 && green(c) > blue(c) + 40 -> "verde"
+            red(c) > green(c) + 60 && red(c) > blue(c) + 60 -> "rojo"
+            else -> "neutro"
+        }
+        val discoHues = discoTheme.stops.map { hueish(it) }.toSet()
+        check("tema Discovery multicolor con neutro",
+            discoTheme.stops.size >= 4 && "neutro" in discoHues &&
+                discoHues.count { it != "neutro" } >= 3)
+        check("tema Discovery legible oscuro",
+            discoTheme.stops.all { red(it) < 170 && green(it) < 170 })
+        // Rammstein: piel pálida sobre negro, tono sin
+        // correr (nada de verde: rojo sigue mandando).
+        val skin = IntArray(1000) { 0xFF050505.toInt() }
+        for (i in 600 until 920) skin[i] = 0xFFE8BEAA.toInt()
+        for (i in 920 until 1000) skin[i] = 0xFFB02030.toInt()
+        val skinTheme = coverTheme(skin, dark = true)!!
+        check("tema piel no se corre a verde",
+            skinTheme.stops.none { green(it) > red(it) + 15 } &&
+                skinTheme.stops.any { red(it) > green(it) + 15 })
+        // Blanco y negro puro: tema neutro, sin acento
+        // inventado.
+        val bw = IntArray(1000) { 0xFF101010.toInt() }
+        for (i in 500 until 850) bw[i] = 0xFFF5F5F5.toInt()
+        for (i in 850 until 1000) bw[i] = 0xFF808080.toInt()
+        val bwTheme = coverTheme(bw, dark = true)!!
+        check("tema blanco y negro neutro",
+            bwTheme.stops.all {
+                kotlin.math.abs(red(it) - green(it)) <= 2 &&
+                    kotlin.math.abs(green(it) - blue(it)) <= 2
+            })
+        // Beta8: carátula gris, botones con contraste.
+        check("acento gris es neutro para botones",
+            coverAccentIsNeutral(bwTheme.accent) &&
+                coverAccentIsNeutral(0xFF808080.toInt()) &&
+                !coverAccentIsNeutral(0xFF2DD4BF.toInt()))
+        check("icono legible sobre acento vivo",
+            iconColorOn(0xFFF0D000.toInt()) !=
+                0xFFFFFFFF.toInt() &&
+                iconColorOn(0xFF102040.toInt()) ==
+                0xFFFFFFFF.toInt())
+        check("salida estándar o hi-res sobre dispositivo",
+            HiResRules.outputKindIsHiRes("hi-res directo") &&
+                HiResRules.outputKindIsHiRes("hi-res pedido") &&
+                !HiResRules.outputKindIsHiRes(
+                    "hi-res no concedido") &&
+                !HiResRules.outputKindIsHiRes(
+                    "salida estándar") &&
+                !HiResRules.outputKindIsHiRes(null))
+        // Reflejo verde diminuto no pinta todo verde.
+        val tiny = IntArray(1000) { 0xFF0A0A0A.toInt() }
+        for (i in 700 until 995) tiny[i] = 0xFFD0D0D0.toInt()
+        for (i in 995 until 1000) tiny[i] = 0xFF00FF00.toInt()
+        val tinyTheme = coverTheme(tiny, dark = true)!!
+        check("reflejo diminuto no domina",
+            tinyTheme.stops.none { green(it) > red(it) + 40 })
+        check("mini progreso fracción",
+            miniProgressFraction(30_000, 120_000) == 0.25f &&
+                miniProgressFraction(10, 0) == 0f &&
+                miniProgressFraction(999, 100) == 1f)
+        check("fade deslizar dirección",
+            swipeFadeDirection(-100f, 56f) == -1 &&
+                swipeFadeDirection(100f, 56f) == 1 &&
+                swipeFadeDirection(10f, 56f) == 0)
+        check("estadísticas porcentaje y barra",
+            statsPercent(1, 4) == 25 && statsPercent(5, 0) == 0 &&
+                statsBarFraction(5, 10) == 0.5f &&
+                statsBarFraction(0, 10) == 0f)
+    }
+
+    // Decodificador propio FLAC+MP3 (v1.1.4): qué reclama
+    // el renderer Rust y qué queda para Android.
+    check("decoder reclama FLAC con STREAMINFO",
+        RustDecoderRules.canDecode("audio/flac", 192_000, 2, 34))
+    check("decoder no reclama FLAC sin STREAMINFO",
+        !RustDecoderRules.canDecode("audio/flac", 48_000, 2, 0))
+    check("decoder reclama MP3 sin datos de inicio",
+        RustDecoderRules.canDecode("audio/mpeg", 44_100, 2, 0))
+    check("decoder no reclama AAC/OGG/WAV",
+        !RustDecoderRules.canDecode("audio/mp4a-latm", 48_000, 2, 2) &&
+            !RustDecoderRules.canDecode("audio/ogg", 48_000, 2, 0) &&
+            !RustDecoderRules.canDecode("audio/raw", 48_000, 2, 0))
+    check("decoder no reclama sin tasa o canales",
+        !RustDecoderRules.canDecode("audio/mpeg", 0, 2, 0) &&
+            !RustDecoderRules.canDecode("audio/mpeg", 48_000, 0, 0))
+    check("silencio trama corrupta MP3 1152 y FLAC última",
+        RustDecoderRules.silenceFrames(
+            RustDecoderRules.KIND_MP3, 0) == 1152 &&
+            RustDecoderRules.silenceFrames(
+                RustDecoderRules.KIND_MP3, 576) == 576 &&
+            RustDecoderRules.silenceFrames(
+                RustDecoderRules.KIND_FLAC, 4608) == 4608 &&
+            RustDecoderRules.silenceFrames(
+                RustDecoderRules.KIND_FLAC, 0) == 4096)
+
+    // Beta6: revisión de todos los formatos y fallback.
+    check("decoder FLAC tasas y canales reales",
+        RustDecoderRules.canDecode("audio/flac", 44_100, 2, 42) &&
+            RustDecoderRules.canDecode("audio/flac", 192_000, 2, 42) &&
+            RustDecoderRules.canDecode("audio/flac", 8_000, 1, 38) &&
+            !RustDecoderRules.canDecode("audio/flac", 44_100, 9, 42) &&
+            !RustDecoderRules.canDecode("audio/flac", 999_999, 2, 42))
+    check("decoder MP3 tasas MPEG reales",
+        RustDecoderRules.canDecode("audio/mpeg", 8_000, 1, 0) &&
+            RustDecoderRules.canDecode("audio/mpeg", 22_050, 1, 0) &&
+            RustDecoderRules.canDecode("audio/mpeg", 48_000, 2, 0) &&
+            !RustDecoderRules.canDecode("audio/mpeg", 96_000, 2, 0) &&
+            !RustDecoderRules.canDecode("audio/mpeg", 44_100, 6, 0))
+    check("decoder se rinde pronto al inicio, no a mitad",
+        RustDecoderRules.shouldGiveUp(9, false) &&
+            !RustDecoderRules.shouldGiveUp(9, true) &&
+            RustDecoderRules.shouldGiveUp(101, true))
+    check("error renderer Rust detectado para fallback",
+        RustDecoderRules.isRustRendererError(
+            "PlumaRustAudioRenderer error, index=1") &&
+            !RustDecoderRules.isRustRendererError(
+                "MediaCodecAudioRenderer error") &&
+            !RustDecoderRules.isRustRendererError(null))
+    check("mapa formatos: Rust FLAC MP3, Android resto",
+        AudioFormatRules.routeForMime("audio/flac") ==
+            AudioFormatRules.Route.RUST &&
+            AudioFormatRules.routeForMime("audio/mpeg") ==
+            AudioFormatRules.Route.RUST &&
+            AudioFormatRules.routeForMime("audio/mp4a-latm") ==
+            AudioFormatRules.Route.ANDROID &&
+            AudioFormatRules.routeForMime("audio/vorbis") ==
+            AudioFormatRules.Route.ANDROID &&
+            AudioFormatRules.routeForMime("audio/opus") ==
+            AudioFormatRules.Route.ANDROID &&
+            AudioFormatRules.routeForMime("audio/raw") ==
+            AudioFormatRules.Route.ANDROID &&
+            AudioFormatRules.routeForMime("audio/amr-wb") ==
+            AudioFormatRules.Route.ANDROID &&
+            AudioFormatRules.routeForMime("audio/x-ms-wma") ==
+            AudioFormatRules.Route.DEVICE_DEPENDENT &&
+            AudioFormatRules.routeForMime("audio/alac") ==
+            AudioFormatRules.Route.DEVICE_DEPENDENT)
+    check("extensiones música v1.1.4 oga y amr",
+        "oga" in AudioFormatRules.MUSIC_EXTS &&
+            "amr" in AudioFormatRules.MUSIC_EXTS &&
+            "opus" in AudioFormatRules.MUSIC_EXTS &&
+            AUDIO_EXTS == AudioFormatRules.MUSIC_EXTS)
 
     println()
     println("Resultado: $passed pasaron, $failed fallaron")

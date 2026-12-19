@@ -12,8 +12,8 @@ android {
         // Android 11+ : desde ahí existe el permiso "Acceso a todos los archivos".
         minSdk = 30
         targetSdk = 35
-        versionCode = 80
-        versionName = "1.1.3"
+        versionCode = 100
+        versionName = "1.1.4"
 
         // Solo arm64 (el Motorola de Kevin y casi todo teléfono actual).
         ndk {

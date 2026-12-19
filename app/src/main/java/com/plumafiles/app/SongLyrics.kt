@@ -678,6 +678,25 @@ fun currentLyricWordIndex(line: LyricLine, positionMs: Long): Int {
     return index
 }
 
+/**
+ * Avance 0..1 dentro de la palabra que suena (v1.1.4):
+ * del tiempo de la palabra al de la siguiente (o al fin
+ * estimado de la línea). Permite rellenar la palabra de
+ * forma fluida en vez de encenderla de golpe.
+ */
+fun lyricWordProgress(
+    line: LyricLine, wordIndex: Int, positionMs: Long,
+    nextLineTimeMs: Long? = null
+): Float {
+    val word = line.words.getOrNull(wordIndex) ?: return 0f
+    val end = line.words.getOrNull(wordIndex + 1)?.timeMs
+        ?: nextLineTimeMs
+        ?: (word.timeMs + 600L)
+    if (end <= word.timeMs) return 1f
+    return ((positionMs - word.timeMs).toFloat() /
+        (end - word.timeMs).toFloat()).coerceIn(0f, 1f)
+}
+
 /** Bits por muestra desde la codificación PCM de Media3. */
 fun pcmBitsLabel(pcmEncoding: Int): String? = when (pcmEncoding) {
     1 -> "8 bits"

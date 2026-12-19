@@ -525,8 +525,10 @@ internal fun MainActivity.pickerBody(): View {
             val adapter = ItemAdapter(this)
             list.adapter = adapter
             currentAdapter = adapter
-            // v0.3.2: volver a esta carpeta del selector deja
-            // la lista donde estaba.
+            // Beta8: al navegar, el ancla destino ya se
+            // borró en render() y la lista arranca arriba;
+            // solo el re-render de esta misma carpeta del
+            // selector conserva el sitio.
             restoreAnchor(
                 list, pickerListKey(), folders.map { it.path }
             )

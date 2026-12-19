@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaMetadataRetriever
 import android.media.ThumbnailUtils
 import android.net.Uri
 import android.provider.MediaStore
@@ -32,6 +33,7 @@ import java.io.FileOutputStream
 import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Zona Listas/álbumes/pestañas, extraída de MainActivity en
@@ -1727,8 +1729,12 @@ internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
         } else {
             tagDot.visibility = View.GONE
         }
+        val inAudio = act.stack.last().kind == Kind.CATEGORY &&
+            act.stack.last().title == "Audio" && !item.isDir
+        val displayName = if (inAudio)
+            AudioMetaModel.displayName(item.name) else item.name
         (texts.getChildAt(0) as TextView).text =
-            if (isFav) L.t("{0} · favorito", item.name) else item.name
+            if (isFav) L.t("{0} · favorito", displayName) else displayName
         val sub = texts.getChildAt(1) as TextView
         // v0.2.6: sin rutas en ninguna lista (pedido de Kevin):
         // el subtítulo es «tamaño · tiempo relativo» y en
@@ -1736,7 +1742,22 @@ internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
         // en ⋮ → Detalles y, en la papelera, al restaurar.
         sub.ellipsize = android.text.TextUtils.TruncateAt.END
         val whenText = relativeTime(item.modifiedMs)
+        val audioType = if (inAudio)
+            AudioMetaModel.typeLabel(item.extension) else null
+        sub.tag = null
         sub.text = when {
+            // Beta7 (Kevin): en Audio, FLAC/MP3 describen
+            // tipo · kHz · duración, no tamaño/fecha. Se
+            // lee en segundo plano y se cachea por archivo.
+            audioType != null -> {
+                val key = "${item.path}|${item.modifiedMs}|${item.sizeBytes}"
+                sub.tag = key
+                AudioMetaCache.label(item, key) { label ->
+                    act.runOnUiThread {
+                        if (sub.tag == key) sub.text = label
+                    }
+                } ?: audioType
+            }
             act.stack.last().kind == Kind.TRASH -> {
                 val deleted = relativeTime(
                     act.trashDeletedAt(item.name) ?: item.modifiedMs
@@ -1759,9 +1780,9 @@ internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
             append(
                 when {
                     item.isDir -> L.t("Carpeta {0}", item.name)
-                    selected -> L.t("{0}, seleccionado", item.name)
-                    isFav -> L.t("{0}, favorito", item.name)
-                    else -> item.name
+                    selected -> L.t("{0}, seleccionado", displayName)
+                    isFav -> L.t("{0}, favorito", displayName)
+                    else -> displayName
                 }
             )
             if (tag != null)
@@ -1769,12 +1790,79 @@ internal class ItemAdapter(private val act: MainActivity) : BaseAdapter() {
         }
         if (!grid) {
             val dots = row.getChildAt(2)
-            dots.contentDescription = L.t("Opciones de {0}", item.name)
+            dots.contentDescription = L.t("Opciones de {0}", displayName)
             dots.setOnClickListener {
                 if (act.stack.last().kind == Kind.TRASH) act.showTrashItemMenu(item)
                 else act.showItemMenu(item)
             }
         }
+    }
+}
+
+
+/** Metadatos FLAC/MP3 para filas de Audio (v1.1.4). */
+private object AudioMetaCache {
+    private val lock = Any()
+    private val labels = HashMap<String, String>()
+    private val pending = HashSet<String>()
+    private val pool = Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "pluma-audio-meta").apply { isDaemon = true }
+    }
+
+    fun label(item: Item, key: String, done: (String) -> Unit): String? {
+        synchronized(lock) {
+            labels[key]?.let { return it }
+            if (!pending.add(key)) return null
+        }
+        pool.execute {
+            val label = runCatching { load(item) }.getOrNull()
+                ?: AudioMetaModel.typeLabel(item.extension).orEmpty()
+            synchronized(lock) {
+                if (labels.size > 2000) labels.clear()
+                labels[key] = label
+                pending.remove(key)
+            }
+            done(label)
+        }
+        return null
+    }
+
+    private fun load(item: Item): String? {
+        var durationMs = 0L
+        var sampleRate = 0
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(item.path)
+            durationMs = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION
+            )?.toLongOrNull() ?: 0L
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                sampleRate = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_SAMPLERATE
+                )?.toIntOrNull() ?: 0
+            }
+        } finally {
+            runCatching { retriever.release() }
+        }
+        if (sampleRate <= 0) {
+            val head = ByteArray(262_144)
+            val read = java.io.FileInputStream(item.path).use { input ->
+                var total = 0
+                while (total < head.size) {
+                    val n = input.read(head, total, head.size - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                total
+            }
+            val bytes = head.copyOf(read)
+            sampleRate = when (item.extension) {
+                "flac" -> AudioMetaModel.parseFlacSampleRate(bytes)
+                "mp3" -> AudioMetaModel.parseMp3SampleRate(bytes)
+                else -> 0
+            }
+        }
+        return AudioMetaModel.subtitle(item.extension, sampleRate, durationMs)
     }
 }
 

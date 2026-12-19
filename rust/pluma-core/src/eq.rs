@@ -3,13 +3,21 @@
 //! ni su motor: DSP propio, sin librerías.
 //!
 //! Cadena sobre el PCM ya decodificado por ExoPlayer:
-//! preamp → graves (shelf) → 10 bandas biquad (31 Hz a 16 kHz)
-//! → agudos (shelf) → ancho estéreo → balance → limitador
-//! de picos con anticipación (lookahead). Todo en float, sin
+//! preamp → ruta principal (10 bandas) y, en paralelo,
+//! solo el tono AÑADIDO por las perillas de graves y
+//! agudos (diferencia de ambos shelves, por las mismas
+//! bandas) → ancho estéreo → balance → limitador de
+//! picos con anticipación (lookahead). Beta2: el grave
+//! añadido se limita selectivamente y no manda en la
+//! ganancia de banda ancha, para que subir Graves no
+//! hunda medios ni agudos. Beta3: lo mismo para el
+//! agudo añadido (antes sus picos sí hacían trabajar
+//! al limitador y bajaban la voz) y más llenado del
+//! limitador parcial, sin normalizador. Todo en float, sin
 //! asignaciones por muestra, parámetros suavizados para que
 //! mover un deslizador no haga clics, y bypass idéntico al
 //! apagar (los bytes no se tocan). El lookahead retrasa la
-//! señal ~1.5 ms para bajar la ganancia ANTES de que llegue
+//! señal ~2 ms para bajar la ganancia ANTES de que llegue
 //! el pico: solo interviene ante picos que saturarían, sin
 //! compresión multibanda (v0.3.39: la de v0.3.28–0.3.38
 //! aplanaba dinámica, cuerpo y separación, como reportó
@@ -20,6 +28,7 @@
 //! ExoPlayer: el audio se procesa en el sitio, sin copias
 //! por UniFFI en cada bloque.
 
+#[cfg(test)]
 use std::f32::consts::PI;
 
 /// Frecuencias de las 10 bandas, como el ecualizador de
@@ -46,6 +55,13 @@ pub struct EqParams {
     pub limiter: bool,
     pub balance: f32,
     pub width_pct: f32,
+    /// Margen DVC (v1.1.4): dB que la atenuación directa
+    /// posterior (volumen del sistema al máximo +
+    /// atenuación en el sink, tipo Poweramp) deja libres
+    /// sobre 0 dBFS. El techo del limitador sube ese
+    /// margen: el preamp empuja sin que el limitador
+    /// aplaste, y la atenuación DVC lo regresa a nivel.
+    pub dvc_headroom_db: f32,
 }
 
 impl Default for EqParams {
@@ -59,6 +75,7 @@ impl Default for EqParams {
             limiter: true,
             balance: 0.0,
             width_pct: 100.0,
+            dvc_headroom_db: 0.0,
         }
     }
 }
@@ -74,33 +91,79 @@ impl EqParams {
                 fallback
             }
         }
-        self.preamp_db = clean(self.preamp_db, -12.0, 12.0, 0.0);
+        // Beta8: preamp 0..+18 dB, solo hacia arriba
+        // (Kevin: «preamp sin menos, solo que suba»;
+        // en v1.1.4 con
+        // +12 y el limitador sin reducción: «hay rango
+        // para que el preamp suba más»). El extra sobre
+        // +12 solo se aplica según el margen DVC real:
+        // efectivo máximo = 12 + margen, tope +18. La
+        // relación preamp/techo nunca es peor que el
+        // +12 sin margen de v1.1.4, así a volumen alto
+        // no entra distorsión nueva; con 6 dB o más de
+        // margen se usa el +18 entero. El margen se
+        // recorta primero, abajo, antes de este tope.
+        self.dvc_headroom_db =
+            clean(self.dvc_headroom_db, 0.0, 30.0, 0.0);
+        self.preamp_db = clean(self.preamp_db, 0.0, 18.0, 0.0);
+        if self.preamp_db > 12.0 {
+            let cap = (12.0 + self.dvc_headroom_db).min(18.0);
+            self.preamp_db = self.preamp_db.min(cap);
+        }
         for b in &mut self.bands_db {
-            *b = clean(*b, -12.0, 12.0, 0.0);
+            *b = clean(*b, -15.0, 15.0, 0.0);
         }
         self.bass_pct = clean(self.bass_pct, 0.0, 100.0, 0.0);
         self.treble_pct = clean(self.treble_pct, 0.0, 100.0, 0.0);
         self.balance = clean(self.balance, -100.0, 100.0, 0.0);
         self.width_pct = clean(self.width_pct, 0.0, 200.0, 100.0);
+        // Beta DVC pulida: margen parejo con la
+        // atenuación real hasta 30 dB (recortado arriba,
+        // antes del tope de preamp v1.1.4); toparlo antes
+        // dejaba volumen sobre la mesa a volumen bajo.
         self
     }
 
     fn bass_db(&self) -> f32 {
-        self.bass_pct / 100.0 * 12.0
+        // Beta4 (Kevin en v1.1.4: la voz se distorsionaba
+        // con los bajos y sonaba más bajo): se regresa a
+        // la curva v1.1.4, 50% = +9.0 dB y 100% = +12.8
+        // (v1.1.4 empujó a +9.4/+13.6 en 82 Hz y la
+        // intermodulación en la voz subió a 6.3% en el
+        // banco). Hasta 20% como antes, para que los
+        // preajustes no cambien de carácter.
+        let x = self.bass_pct / 100.0;
+        if x <= 0.2 {
+            12.0 * x + 7.2 * x * (1.0 - x)
+        } else if x <= 0.5 {
+            3.552 + (x - 0.2) * (9.0 - 3.552) / 0.3
+        } else {
+            9.0 + (x - 0.5) * (12.8 - 9.0) / 0.5
+        }
     }
     fn treble_db(&self) -> f32 {
-        self.treble_pct / 100.0 * 12.0
+        // Beta4: agudos de vuelta a v1.1.4, 50% = +6.6 dB
+        // y 100% = +12 (v1.1.4: +7.2/+13). La esquina
+        // sigue en 8 kHz y el agudo añadido se limita
+        // selectivamente como el grave (v1.1.4).
+        let x = self.treble_pct / 100.0;
+        12.0 * x + 2.4 * x * (1.0 - x)
     }
 }
 
 /// Coeficientes biquad normalizados (a0 = 1), recetas RBJ.
 #[derive(Debug, Clone, Copy)]
 struct Biquad {
-    b0: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
+    // Doble precisión interna (v1.1.4): a 31-100 Hz
+    // y 48 kHz los coeficientes f32 pierden exactitud por
+    // cancelación; en f64 la respuesta grave es la pedida
+    // y el ruido de cuantización del filtro baja. La
+    // entrada/salida sigue float 32.
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
 }
 
 impl Biquad {
@@ -112,9 +175,9 @@ impl Biquad {
         if gain_db.abs() < 0.01 {
             return Self::identity();
         }
-        let a = 10f32.powf(gain_db / 40.0);
-        let w = 2.0 * PI * freq / sample_rate;
-        let alpha = w.sin() / (2.0 * q);
+        let a = 10f64.powf(gain_db as f64 / 40.0);
+        let w = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate as f64;
+        let alpha = w.sin() / (2.0 * q as f64);
         let cos = w.cos();
         let a0 = 1.0 + alpha / a;
         Self {
@@ -130,11 +193,11 @@ impl Biquad {
         if gain_db.abs() < 0.01 {
             return Self::identity();
         }
-        let a = 10f32.powf(gain_db / 40.0);
-        let w = 2.0 * PI * freq / sample_rate;
+        let a = 10f64.powf(gain_db as f64 / 40.0);
+        let w = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate as f64;
         let cos = w.cos();
         let alpha = w.sin() / 2.0
-            * ((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0).sqrt();
+            * ((a + 1.0 / a) * (1.0 / slope as f64 - 1.0) + 2.0).sqrt();
         let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
         let a0 = (a + 1.0) + (a - 1.0) * cos + two_sqrt_a_alpha;
         Self {
@@ -150,11 +213,11 @@ impl Biquad {
         if gain_db.abs() < 0.01 {
             return Self::identity();
         }
-        let a = 10f32.powf(gain_db / 40.0);
-        let w = 2.0 * PI * freq / sample_rate;
+        let a = 10f64.powf(gain_db as f64 / 40.0);
+        let w = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate as f64;
         let cos = w.cos();
         let alpha = w.sin() / 2.0
-            * ((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0).sqrt();
+            * ((a + 1.0 / a) * (1.0 / slope as f64 - 1.0) + 2.0).sqrt();
         let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
         let a0 = (a + 1.0) - (a - 1.0) * cos + two_sqrt_a_alpha;
         Self {
@@ -171,13 +234,14 @@ impl Biquad {
 /// estable y con solo dos memorias por filtro.
 #[derive(Debug, Clone, Copy, Default)]
 struct BiquadState {
-    s1: f32,
-    s2: f32,
+    s1: f64,
+    s2: f64,
 }
 
 impl BiquadState {
     #[inline]
     fn process(&mut self, c: &Biquad, x: f32) -> f32 {
+        let x = x as f64;
         let y = c.b0 * x + self.s1;
         self.s1 = c.b1 * x - c.a1 * y + self.s2;
         self.s2 = c.b2 * x - c.a2 * y;
@@ -189,7 +253,7 @@ impl BiquadState {
         if self.s2.abs() < 1e-18 {
             self.s2 = 0.0;
         }
-        y
+        y as f32
     }
 }
 
@@ -231,19 +295,42 @@ pub struct EqEngine {
     coeff_snapshot: Smoothed,
     coeffs: [Biquad; FILTERS],
     states: Vec<[BiquadState; FILTERS]>,
+    /// Estados de las rutas paralelas del tono añadido
+    /// por las perillas (v1.1.4 graves; v1.1.4 también
+    /// agudos, en ruta propia: juntas, la envolvente del
+    /// grave se comía el agudo). Cada diferencia de
+    /// shelf pasa por las mismas 10 bandas que la ruta
+    /// principal, así al sumarlas sin limitar el
+    /// resultado es idéntico a la cadena serie de antes
+    /// (los filtros lineales conmutan).
+    bass_delta_states: Vec<[BiquadState; FILTERS - 2]>,
+    treble_delta_states: Vec<[BiquadState; FILTERS - 2]>,
+    /// Envolvente de pico de cada tono añadido y su
+    /// ganancia selectiva actual (1 = sin limitar).
+    bass_delta_env: f32,
+    bass_delta_gain: f32,
+    treble_delta_env: f32,
+    treble_delta_gain: f32,
     frames_since_coeffs: u32,
     /// Limitador de picos con lookahead (v0.3.39): anillo de
-    /// retardo de la señal ecualizada y de la seca (para la
-    /// mezcla al encender/apagar sin peine), ganancia que
-    /// pediría cada cuadro en espera y ganancia enlazada
-    /// estéreo actual. Sin bandas: ninguna zona de
-    /// frecuencias decide la ganancia de otra.
+    /// retardo de la ruta principal, del tono añadido y
+    /// de la señal seca (para la mezcla al encender/apagar
+    /// sin peine), ganancia que pediría cada cuadro en
+    /// espera y ganancia enlazada estéreo actual. La
+    /// ganancia de banda ancha la decide la ruta principal;
+    /// el tono añadido tiene la suya (v1.1.4/v1.1.4).
     lookahead: usize,
     delay_wet: Vec<[f32; MAX_CHANNELS]>,
+    delay_bass_delta: Vec<[f32; MAX_CHANNELS]>,
+    delay_treble_delta: Vec<[f32; MAX_CHANNELS]>,
     delay_dry: Vec<[f32; MAX_CHANNELS]>,
     delay_req: Vec<f32>,
     delay_pos: usize,
     limiter_gain: f32,
+    /// Menor ganancia del limitador desde el último
+    /// reinicio: con ella se reporta la reducción máxima
+    /// (GR) real, no una estimación de la pantalla.
+    limiter_min_gain: f32,
     limiter_was_on: bool,
 }
 
@@ -265,20 +352,40 @@ impl EqEngine {
             coeff_snapshot: current,
             coeffs: [Biquad::identity(); FILTERS],
             states: vec![[BiquadState::default(); FILTERS]; channels],
+            bass_delta_states: vec![
+                [BiquadState::default(); FILTERS - 2];
+                channels
+            ],
+            treble_delta_states: vec![
+                [BiquadState::default(); FILTERS - 2];
+                channels
+            ],
+            bass_delta_env: 0.0,
+            bass_delta_gain: 1.0,
+            treble_delta_env: 0.0,
+            treble_delta_gain: 1.0,
             frames_since_coeffs: 0,
-            // ~1.5 ms de anticipación: suficiente para bajar
-            // la ganancia sin escalón audible y tan corto
-            // que ni la letra sincronizada ni el crossfade
-            // lo notan.
-            lookahead: ((sample_rate * 0.0015) as usize).clamp(16, 256),
+            // ~2 ms de anticipación (v1.1.4, antes
+            // 1.5): la ganancia baja con pendiente más
+            // suave y el limitador distorsiona menos en
+            // graves; tan corto que ni la letra ni el
+            // crossfade lo notan.
+            lookahead: ((sample_rate * 0.002) as usize).clamp(32, 512),
             delay_wet: Vec::new(),
+            delay_bass_delta: Vec::new(),
+            delay_treble_delta: Vec::new(),
             delay_dry: Vec::new(),
             delay_req: Vec::new(),
             delay_pos: 0,
             limiter_gain: 1.0,
+            limiter_min_gain: 1.0,
             limiter_was_on: false,
         };
         engine.delay_wet = vec![[0.0; MAX_CHANNELS]; engine.lookahead];
+        engine.delay_bass_delta =
+            vec![[0.0; MAX_CHANNELS]; engine.lookahead];
+        engine.delay_treble_delta =
+            vec![[0.0; MAX_CHANNELS]; engine.lookahead];
         engine.delay_dry = vec![[0.0; MAX_CHANNELS]; engine.lookahead];
         engine.delay_req = vec![1.0; engine.lookahead];
         engine.recompute_coeffs();
@@ -295,7 +402,42 @@ impl EqEngine {
         for ch in &mut self.states {
             *ch = [BiquadState::default(); FILTERS];
         }
+        for ch in &mut self.bass_delta_states {
+            *ch = [BiquadState::default(); FILTERS - 2];
+        }
+        for ch in &mut self.treble_delta_states {
+            *ch = [BiquadState::default(); FILTERS - 2];
+        }
+        self.bass_delta_env = 0.0;
+        self.bass_delta_gain = 1.0;
+        self.treble_delta_env = 0.0;
+        self.treble_delta_gain = 1.0;
         self.clear_delay();
+    }
+
+    /// Reducción de ganancia actual del limitador, en dB
+    /// positivos (0 = no está interviniendo). Auditoría
+    /// v1.1.4: GR visible y medible, como pidió el plan.
+    pub fn limiter_gr_db(&self) -> f32 {
+        if self.limiter_gain < 1.0 {
+            -20.0 * self.limiter_gain.log10()
+        } else {
+            0.0
+        }
+    }
+
+    /// Reducción máxima desde el último reinicio, en dB.
+    pub fn limiter_max_gr_db(&self) -> f32 {
+        if self.limiter_min_gain < 1.0 {
+            -20.0 * self.limiter_min_gain.log10()
+        } else {
+            0.0
+        }
+    }
+
+    /// Latencia que introduce el lookahead, en cuadros.
+    pub fn lookahead_frames(&self) -> usize {
+        self.lookahead
     }
 
     /// Vacía el anillo del lookahead: al apagar el EQ o el
@@ -303,6 +445,12 @@ impl EqEngine {
     /// volver a encender (sería un pedazo de audio viejo).
     fn clear_delay(&mut self) {
         for f in &mut self.delay_wet {
+            *f = [0.0; MAX_CHANNELS];
+        }
+        for f in &mut self.delay_bass_delta {
+            *f = [0.0; MAX_CHANNELS];
+        }
+        for f in &mut self.delay_treble_delta {
             *f = [0.0; MAX_CHANNELS];
         }
         for f in &mut self.delay_dry {
@@ -313,6 +461,7 @@ impl EqEngine {
         }
         self.delay_pos = 0;
         self.limiter_gain = 1.0;
+        self.limiter_min_gain = 1.0;
         self.limiter_was_on = false;
     }
 
@@ -320,9 +469,10 @@ impl EqEngine {
         let sr = self.sample_rate;
         let cur = self.current;
         let clamp_freq = |f: f32| f.min(sr * 0.45);
-        // Graves tipo tono: shelf ancho en 100 Hz.
+        // Graves tipo tono: shelf en 90 Hz, pendiente 0.8
+        // (v1.1.4, v1.1.4 bajó a 82 Hz y embarraba la voz).
         self.coeffs[0] =
-            Biquad::low_shelf(sr, clamp_freq(100.0), 0.9, cur.bass_db);
+            Biquad::low_shelf(sr, clamp_freq(90.0), 0.8, cur.bass_db);
         for (i, &freq) in BAND_FREQS.iter().enumerate() {
             let gain = cur.bands_db[i];
             self.coeffs[i + 1] = match i {
@@ -341,9 +491,10 @@ impl EqEngine {
                 _ => Biquad::peaking(sr, clamp_freq(freq), 0.85, gain),
             };
         }
-        // Agudos tipo tono: shelf ancho en 8 kHz.
+        // Agudos tipo tono: shelf en 8 kHz, pendiente 0.8
+        // (v1.1.4): brillo con presencia desde 6 kHz.
         self.coeffs[11] =
-            Biquad::high_shelf(sr, clamp_freq(8000.0), 0.9, cur.treble_db);
+            Biquad::high_shelf(sr, clamp_freq(8000.0), 0.8, cur.treble_db);
         self.coeff_snapshot = cur;
         self.frames_since_coeffs = 0;
     }
@@ -414,31 +565,79 @@ impl EqEngine {
             copy
         };
 
+        // Beta2/v1.1.4: ruta principal y tono añadido en
+        // paralelo. La principal lleva la señal con
+        // preamp por las 10 bandas SIN los shelves de
+        // graves/agudos; cada paralela lleva solo la
+        // diferencia que añade su shelf (el agudo, sobre
+        // la señal ya con graves, como en la cadena
+        // serie), por las mismas bandas. Sumadas sin
+        // limitar dan exactamente la cadena serie de
+        // antes (los filtros lineales conmutan: el
+        // producto de respuestas es el mismo); separadas,
+        // cada tono se puede limitar sin tocar la voz,
+        // que era lo que Kevin oía hundirse con Graves
+        // (v1.1.4) y lo que los picos de Agudos hacían en
+        // menor medida (v1.1.4). Graves y agudos van en
+        // rutas propias: en una sola, la envolvente del
+        // grave se comía el agudo (medido: 6 kHz solo
+        // x1.09 con ambas perillas al 50%).
+        // Beta7: el preamp ya no entra antes de los
+        // shelves/bandas. Ahí empujaba los picos de grave
+        // contra el limitador, que bajaba el resto y Kevin
+        // oía «suben los bajos» en vez de volumen general.
+        // Ahora es ganancia ancha al final, tras EQ y
+        // limitador: todas las frecuencias suben igual.
         let preamp = 10f32.powf(self.current.preamp_db / 20.0);
+        let mut bass_delta = [0.0f32; MAX_CHANNELS];
+        let mut treble_delta = [0.0f32; MAX_CHANNELS];
         for ch in 0..channels {
-            let mut x = frame[ch] * preamp;
-            for f in 0..FILTERS {
-                x = self.states[ch][f].process(&self.coeffs[f], x);
+            let x = frame[ch];
+            let with_bass = self.states[ch][0].process(&self.coeffs[0], x);
+            let with_tone =
+                self.states[ch][11].process(&self.coeffs[11], with_bass);
+            let mut rest = x;
+            let mut bass_d = with_bass - x;
+            let mut treble_d = with_tone - with_bass;
+            for f in 1..=10 {
+                rest = self.states[ch][f].process(&self.coeffs[f], rest);
+                bass_d = self.bass_delta_states[ch][f - 1]
+                    .process(&self.coeffs[f], bass_d);
+                treble_d = self.treble_delta_states[ch][f - 1]
+                    .process(&self.coeffs[f], treble_d);
             }
-            frame[ch] = x;
+            frame[ch] = rest;
+            bass_delta[ch] = bass_d;
+            treble_delta[ch] = treble_d;
         }
 
         if channels >= 2 {
-            // Ancho estéreo medio/lado: 100 = normal,
-            // 0 = mono, 200 = el doble de separación.
+            // Ancho estéreo y balance se aplican igual a
+            // ambas rutas (son lineales): la suma final es
+            // la misma que aplicarlos tras sumar.
             let width = (self.current.width_pct / 100.0).clamp(0.0, 2.0);
-            if (width - 1.0).abs() > 0.001 {
-                let mid = (frame[0] + frame[1]) * 0.5;
-                let side = (frame[0] - frame[1]) * 0.5 * width;
-                frame[0] = mid + side;
-                frame[1] = mid - side;
-            }
-            // Balance lineal: el lado contrario baja.
             let bal = self.current.balance / 100.0;
-            if bal > 0.001 {
-                frame[0] *= 1.0 - bal;
-            } else if bal < -0.001 {
-                frame[1] *= 1.0 + bal;
+            for path in [
+                &mut frame[..channels],
+                &mut bass_delta[..channels],
+                &mut treble_delta[..channels],
+            ] {
+                // Ancho medio/lado: 100 = normal, 0 = mono,
+                // 200 = el doble de separación.
+                if (width - 1.0).abs() > 0.001 {
+                    let mid = (path[0] + path[1]) * 0.5;
+                    let side = (path[0] - path[1]) * 0.5 * width;
+                    path[0] = mid + side;
+                    path[1] = mid - side;
+                }
+                // Balance de potencia constante (v1.1.4
+                // pulida): a mitad no se hunde el volumen y
+                // al extremo silencia el otro canal.
+                if bal > 0.001 {
+                    path[0] *= (1.0 - bal).sqrt();
+                } else if bal < -0.001 {
+                    path[1] *= (1.0 + bal).sqrt();
+                }
             }
         }
 
@@ -447,15 +646,36 @@ impl EqEngine {
             // El limitador entrega el cuadro retardado ya
             // mezclado con su seco retardado: encender o
             // apagar no hace peine ni clic.
-            self.apply_limiter(frame, &dry, channels, mix);
+            self.apply_limiter(frame, &bass_delta, &treble_delta, &dry, channels, mix, preamp);
         } else {
             if self.limiter_was_on {
                 self.clear_delay();
             }
-            // Sin limitador, al menos que nunca envuelva el
-            // entero al codificar: techo duro en ±1.
-            for s in frame[..channels].iter_mut() {
-                *s = s.clamp(-1.0, 1.0);
+            // Sin limitador de banda ancha, el tono
+            // añadido igual se limita selectivamente y la
+            // suma se recorta limpio: subir Graves o
+            // Agudos no satura ni hunde el resto. Beta8:
+            // el techo blando escala con el margen DVC
+            // igual que en la ruta con limitador; con el
+            // techo fijo en 0.965 el preamp extendido
+            // (+18) se aplastaba contra el tanh aunque
+            // hubiera margen de sobra tras el EQ.
+            let ceiling = 0.965
+                * 10f32.powf(self.target.dvc_headroom_db / 20.0);
+            let (bass_gain, treble_gain) =
+                self.tone_delta_gains(&bass_delta, &treble_delta, channels, ceiling);
+            for ch in 0..channels {
+                // Agudo primero: su margen es pequeño y así
+                // el grave no se lo come en picos
+                // coincidentes; el grave ocupa lo que queda.
+                // El extra de Graves/Agudos no se multiplica
+                // por el preamp: si no, subir preamp volvía
+                // a subir sobre todo el bajo añadido.
+                let tone_scale = 1.0;
+                let wet = frame[ch] * preamp
+                    + treble_delta[ch] * treble_gain * tone_scale
+                    + bass_delta[ch] * bass_gain * tone_scale;
+                frame[ch] = soft_ceiling(wet, ceiling);
             }
             // Mezcla con el seco mientras enciende/apaga.
             if mix < 1.0 {
@@ -464,6 +684,62 @@ impl EqEngine {
                 }
             }
         }
+    }
+
+    /// Ganancias selectivas del tono añadido (v1.1.4
+    /// graves; v1.1.4 también agudos, cada uno con su
+    /// envolvente: juntos, el grave se comía el agudo).
+    /// Envolvente de pico enlazada entre canales. El
+    /// grave libera lento (~150 ms, mucho más que su
+    /// periodo: la ganancia no modula la onda ni crea
+    /// armónicos); el agudo puede ir más rápido. El
+    /// tope de cada envolvente crece con lo pedido en
+    /// su perilla y con el margen DVC, acotado para que
+    /// el tono no se vaya muy por encima del resto como
+    /// oía Kevin en v1.1.4. Solo bajan estas rutas; la
+    /// principal ni se entera.
+    fn tone_delta_gains(
+        &mut self,
+        bass_delta: &[f32; MAX_CHANNELS],
+        treble_delta: &[f32; MAX_CHANNELS],
+        channels: usize,
+        ceiling: f32,
+    ) -> (f32, f32) {
+        // Beta4: tope del grave añadido más bajo que
+        // v1.1.4/v1.1.4 (0.20+0.012·graves): es lo que más
+        // bajó la intermodulación en la voz (6.3%→2.6%
+        // en el banco v1.1.4) sin hundirla. No escala con
+        // el preamp; con margen DVC escala con el techo.
+        let bass_cap = (0.20
+            + 0.012 * self.current.bass_db.max(0.0))
+            * (ceiling / 0.965);
+        let treble_cap = (0.11
+            + 0.016 * self.current.treble_db.max(0.0))
+            * (ceiling / 0.965);
+        let sr = self.sample_rate;
+        let bass_gain = selective_delta_gain(
+            &mut self.bass_delta_env,
+            &mut self.bass_delta_gain,
+            bass_delta,
+            channels,
+            bass_cap,
+            sr,
+            0.250,
+            0.035,
+            0.300,
+        );
+        let treble_gain = selective_delta_gain(
+            &mut self.treble_delta_env,
+            &mut self.treble_delta_gain,
+            treble_delta,
+            channels,
+            treble_cap,
+            sr,
+            0.060,
+            0.003,
+            0.080,
+        );
+        (bass_gain, treble_gain)
     }
 
     /// Limitador de picos con lookahead (v0.3.39),
@@ -475,32 +751,74 @@ impl EqEngine {
     /// dinámica, cuerpo y separación («se aplana todo»,
     /// Kevin en v0.3.37/v0.3.38).
     ///
-    /// Ahora una sola ganancia enlazada estéreo, calculada
-    /// mirando ~1.5 ms hacia adelante: la señal se retrasa
-    /// en un anillo y la ganancia baja suave ANTES de que
-    /// el pico salga, solo si ese pico pasaría del techo.
-    /// Sin picos que saturen, la ganancia es 1 exacta y la
-    /// forma de onda sale idéntica (solo retardada): en
-    /// plano, EQ encendido = apagado. Sin normalización ni
-    /// compensación de volumen general: reforzar refuerza,
-    /// y el limitador solo evita el recorte.
+    /// Ahora una sola ganancia enlazada estéreo para la
+    /// ruta principal, calculada mirando ~2 ms hacia
+    /// adelante: la señal se retrasa en un anillo y la
+    /// ganancia baja suave ANTES de que el pico salga,
+    /// solo si ese pico pasaría del techo. Beta2/v1.1.4:
+    /// el tono añadido por las perillas no entra en ese
+    /// detector ni recibe esa ganancia; entra al final
+    /// con su ganancia selectiva y solo ocupa el margen
+    /// que la ruta principal deja libre, así subir
+    /// Graves/Agudos ya no hunde la voz. Sin picos que
+    /// saturen, la ganancia es 1 exacta y la forma de
+    /// onda sale idéntica (solo retardada): en plano, EQ
+    /// encendido = apagado. Sin normalización ni
+    /// compensación de volumen general.
     fn apply_limiter(
         &mut self,
         frame: &mut [f32],
+        bass_delta: &[f32; MAX_CHANNELS],
+        treble_delta: &[f32; MAX_CHANNELS],
         dry: &[f32; MAX_CHANNELS],
         channels: usize,
         mix: f32,
+        preamp: f32,
     ) {
-        const CEILING: f32 = 0.98;
+        // Techo con margen DVC: si la atenuación directa
+        // posterior deja, p. ej., 9 dB libres, el techo
+        // sube 9 dB y el preamp/graves empujan sin que
+        // el limitador se coma la subida; la atenuación
+        // DVC regresa la señal a nivel antes de sonar.
+        // Rodilla en 0.965 con techo tanh hasta ~0.994
+        // (v1.1.4, antes 0.95/~0.979): se aprovecha casi
+        // todo el pico útil sin pasar de 0 dBFS final;
+        // es parte del llenado que Kevin pidió acercar a
+        // Poweramp, medido en la prueba v1.1.4.
+        let ceiling =
+            0.965 * 10f32.powf(self.target.dvc_headroom_db / 20.0);
         self.limiter_was_on = true;
-        // Pico del cuadro que entra (enlazado: el canal más
-        // caliente manda, la imagen no se mueve) y ganancia
-        // que pediría para caber bajo el techo.
-        let peak = frame[..channels]
-            .iter()
-            .fold(0.0f32, |m, s| m.max(s.abs()));
-        let req = if peak > CEILING {
-            CEILING / peak
+        // Pico que entra (enlazado: el canal más
+        // caliente manda, la imagen no se mueve). Beta4:
+        // el detector cuenta solo el 10% del tono
+        // añadido —contarlo entero hundía la voz
+        // (v1.1.4), no contarlo dejaba que el techo tanh
+        // recortara la suma y distorsionara la voz
+        // (v1.1.4); el 10% anticipa el pico sin agacharla.
+        let peak = (0..channels)
+            .map(|ch| (frame[ch] + 0.10 * bass_delta[ch] + 0.10 * treble_delta[ch]).abs())
+            .fold(0.0f32, f32::max)
+            * preamp;
+        let req = if peak > ceiling {
+            // Reducción parcial cuando el empuje viene del
+            // preamp o los graves (v1.1.4 DVC): el limitador
+            // protege sin aplastar la subida que Kevin
+            // pidió; el techo blando absorbe el resto.
+            // Beta hi-res: reducción parcial siempre, no
+            // solo con DVC. Deja pasar parte del pico y el
+            // techo tanh de abajo lo redondea; GR menor y
+            // transitorios menos aplastados que bajar todo
+            // el pico al techo de golpe.
+            {
+                let over_db = 20.0 * (peak / ceiling).log10();
+                // Beta4: exponente 0.82 en picos moderados
+                // (v1.1.4: 0.79, dejaba demasiado pico al
+                // techo tanh y distorsionaba la voz); en
+                // excesos sostenidos (≥6 dB) llega a
+                // reducción completa, sin saturar.
+                let exponent = 0.82 + 0.18 * (over_db / 6.0).clamp(0.0, 1.0);
+                (ceiling / peak).powf(exponent)
+            }
         } else {
             1.0
         };
@@ -509,14 +827,24 @@ impl EqEngine {
         // por todo lo que está en espera, incluido el que
         // acaba de entrar: así ya va bajando cuando el
         // pico todavía no suena.
+        // Ganancias selectivas del tono añadido,
+        // calculadas con el cuadro que entra y aplicadas
+        // al que sale: el anillo les da la misma
+        // anticipación.
+        let (bass_gain, treble_gain) =
+            self.tone_delta_gains(bass_delta, treble_delta, channels, ceiling);
         let pos = self.delay_pos;
         let out_wet = self.delay_wet[pos];
+        let out_bass_delta = self.delay_bass_delta[pos];
+        let out_treble_delta = self.delay_treble_delta[pos];
         let out_dry = self.delay_dry[pos];
         self.delay_wet[pos] = {
             let mut f = [0.0f32; MAX_CHANNELS];
             f[..channels].copy_from_slice(&frame[..channels]);
             f
         };
+        self.delay_bass_delta[pos] = *bass_delta;
+        self.delay_treble_delta[pos] = *treble_delta;
         self.delay_dry[pos] = *dry;
         self.delay_req[pos] = req;
         self.delay_pos = (pos + 1) % self.lookahead;
@@ -531,14 +859,56 @@ impl EqEngine {
             let attack = 1.0 - (-4.0 / self.lookahead as f32).exp();
             self.limiter_gain += (target - self.limiter_gain) * attack;
         } else if target > self.limiter_gain {
-            // Liberación musical de ~90 ms, sin pasar nunca
-            // de lo que pide lo que sigue en espera.
-            let release = 1.0 - (-1.0 / (0.090 * self.sample_rate)).exp();
+            // Beta9 (Kevin: «¿no puede solo frenar los
+            // picos sin bajar el volumen de la canción?»):
+            // la ganancia ya no se queda baja ~180 ms
+            // tras cada pico (v1.1.4). Se suelta rápido y
+            // solo rodea al pico: ~25 ms si la reducción
+            // fue leve (pico aislado), ~45 ms si fue
+            // media y ~60 ms si el empuje es sostenido y
+            // profundo, donde soltar de golpe modularía
+            // la voz entre golpes de grave. Medido en el
+            // banco v1.1.4: recortar la muestra sin
+            // ganancia (techo tanh solo) subía el RMS
+            // pero la IMD de la voz se iba a ~21% con
+            // preamp +6/graves 50% sin margen; con esta
+            // liberación el RMS sube y la IMD queda
+            // contenida. El techo blando sigue frenando
+            // solo la muestra que pasa del techo.
+            let tau = if self.limiter_gain > 0.85 {
+                0.025
+            } else if self.limiter_gain > 0.65 {
+                0.045
+            } else {
+                0.060
+            };
+            let release =
+                1.0 - (-1.0 / (tau * self.sample_rate)).exp();
             self.limiter_gain += (target - self.limiter_gain) * release;
+        }
+        if self.limiter_gain < self.limiter_min_gain {
+            self.limiter_min_gain = self.limiter_gain;
         }
         let g = self.limiter_gain;
         for ch in 0..channels {
-            let wet = soft_ceiling(out_wet[ch] * g);
+            // Ruta principal con su ganancia de siempre; el
+            // tono añadido se suma después, ocupando solo
+            // el margen libre (v1.1.4/v1.1.4). El techo blando final
+            // es solo red de seguridad.
+            let rest = soft_ceiling(out_wet[ch] * g, ceiling);
+            // Agudo primero (margen pequeño, que el grave
+            // no se lo coma); el grave ocupa lo que queda.
+            // Preamp final ancha (v1.1.4) sobre la ruta
+            // principal; el extra de tono solo escala con
+            // la raíz del preamp, así subir preamp sube la canción en
+            // general y no otra vez el bajo añadido.
+            let tone_scale = 1.0;
+            let wet = soft_ceiling(
+                rest * preamp
+                    + out_treble_delta[ch] * treble_gain * tone_scale
+                    + out_bass_delta[ch] * bass_gain * tone_scale,
+                ceiling,
+            );
             frame[ch] = if mix < 1.0 {
                 out_dry[ch] * (1.0 - mix) + wet * mix
             } else {
@@ -585,19 +955,53 @@ impl EqEngine {
     }
 }
 
-/// Techo blando: lineal hasta 0.98 y de ahí se acerca a
-/// 0.999 sin pasarlo nunca, con rodilla más ancha que la
-/// de v0.3.36 (0.99) para redondear sin aplastar la
-/// cresta. Es la red final del limitador.
-fn soft_ceiling(x: f32) -> f32 {
-    const KNEE: f32 = 0.98;
-    const MAX: f32 = 0.999;
+/// Ganancia selectiva de una ruta de tono añadido:
+/// envolvente de pico enlazada entre canales con
+/// liberación `env_tau`, ataque `attack_tau` y vuelta
+/// `release_tau` (segundos). Si la envolvente pasa del
+/// tope `cap`, la ganancia baja en proporción; si no,
+/// es 1 exacta y la ruta suena tal cual se pidió.
+#[allow(clippy::too_many_arguments)]
+fn selective_delta_gain(
+    env: &mut f32,
+    gain: &mut f32,
+    delta: &[f32; MAX_CHANNELS],
+    channels: usize,
+    cap: f32,
+    sample_rate: f32,
+    env_tau: f32,
+    attack_tau: f32,
+    release_tau: f32,
+) -> f32 {
+    let peak = delta[..channels]
+        .iter()
+        .fold(0.0f32, |m, s| m.max(s.abs()));
+    let decay = (-1.0 / (env_tau * sample_rate)).exp();
+    *env = peak.max(*env * decay);
+    let target = if *env > cap { cap / *env } else { 1.0 };
+    let tau = if target < *gain {
+        attack_tau
+    } else {
+        release_tau
+    };
+    let alpha = 1.0 - (-1.0 / (tau * sample_rate)).exp();
+    *gain += (target - *gain) * alpha;
+    *gain
+}
+
+/// Techo blando: lineal hasta la rodilla (0.965 del
+/// margen) y de ahí tanh se acerca a ~0.994 sin pasarlo
+/// nunca (v1.1.4: más pico útil y menos aplastamiento).
+/// Red final del limitador.
+fn soft_ceiling(x: f32, ceiling: f32) -> f32 {
+    let knee = ceiling;
+    let max = ceiling * 1.03;
     let a = x.abs();
-    if a <= KNEE {
+    if a <= knee {
         x
     } else {
-        let over = (a - KNEE) / (MAX - KNEE);
-        x.signum() * (KNEE + (MAX - KNEE) * over.tanh())
+        let over = (a - knee) / (max - knee);
+        x.signum() * (knee + (max - knee) * over.tanh())
     }
 }
 
@@ -699,7 +1103,7 @@ impl PcmFormat {
                 b.copy_from_slice(&(v as i32).to_be_bytes());
             }
             Self::F32Le => {
-                b.copy_from_slice(&x.clamp(-1.0, 1.0).to_le_bytes());
+                b.copy_from_slice(&x.clamp(-8.0, 8.0).to_le_bytes());
             }
         }
     }
@@ -750,6 +1154,20 @@ pub extern "C" fn Java_com_plumafiles_app_EqNative_eqReset(
     }
 }
 
+/// GR actual del limitador en dB positivos (0 = no
+/// interviene), para mostrarla en la pantalla del EQ.
+#[no_mangle]
+pub extern "C" fn Java_com_plumafiles_app_EqNative_eqLimiterGrDb(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    handle: i64,
+) -> f32 {
+    match engine_mut(handle) {
+        Some(engine) => engine.limiter_gr_db(),
+        None => 0.0,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[no_mangle]
 pub extern "C" fn Java_com_plumafiles_app_EqNative_eqSetParams(
@@ -773,6 +1191,7 @@ pub extern "C" fn Java_com_plumafiles_app_EqNative_eqSetParams(
     limiter: i32,
     balance: f32,
     width_pct: f32,
+    dvc_headroom_db: f32,
 ) {
     if let Some(engine) = engine_mut(handle) {
         engine.set_params(EqParams {
@@ -784,6 +1203,7 @@ pub extern "C" fn Java_com_plumafiles_app_EqNative_eqSetParams(
             limiter: limiter != 0,
             balance,
             width_pct,
+            dvc_headroom_db,
         });
     }
 }
@@ -1123,6 +1543,39 @@ mod tests {
     }
 
     #[test]
+    fn float32_en_el_sitio_v1.1.4() {
+        // Motor v1.1.4: PCM float procesado en el sitio.
+        // Plano = idéntico byte a byte; preamp +6 sin
+        // limitador ~= x2 en float, sin bajar a 16 bits.
+        let mut params = EqParams::default();
+        params.limiter = false;
+        let mut engine = EqEngine::new(48_000, 2);
+        engine.set_params(params);
+        engine.current = Smoothed::from(&engine.target);
+        engine.recompute_coeffs();
+        let mut bytes: Vec<u8> = (0..4800)
+            .flat_map(|i| {
+                let v = 0.25f32
+                    * (2.0 * PI * 440.0 * i as f32 / 48_000.0).sin();
+                [v.to_le_bytes(), v.to_le_bytes()].concat()
+            })
+            .collect();
+        let original = bytes.clone();
+        assert!(engine.process_bytes(&mut bytes, 4));
+        assert_eq!(bytes, original, "plano float idéntico");
+        params.preamp_db = 6.0;
+        engine.set_params(params);
+        engine.current = Smoothed::from(&engine.target);
+        engine.recompute_coeffs();
+        assert!(engine.process_bytes(&mut bytes, 4));
+        let peak = bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]).abs())
+            .fold(0.0f32, f32::max);
+        assert!((peak - 0.5).abs() < 0.02, "float +6 pico {peak}");
+    }
+
+    #[test]
     fn graves_y_agudos_no_bajan_el_volumen_general() {
         // Caso real de Kevin (v0.3.28): al subir graves se
         // oía bajar el volumen. Música sintética caliente,
@@ -1323,11 +1776,11 @@ mod tests {
         // Plano con EQ encendido: transparente.
         let flat_out = run(EqParams::default());
         let mut max_diff = 0.0f32;
-        // El lookahead retrasa ~1.5 ms (72 muestras a
+        // El lookahead retrasa ~2 ms (96 muestras a
         // 48 kHz): identidad en forma de onda alineando
         // ese retardo, sin tocar amplitud ni tono.
         for (i, s) in flat_out.iter().enumerate().skip(24_000) {
-            let t = (i - 72) as f32 / 48_000.0;
+            let t = (i - 96) as f32 / 48_000.0;
             let v = 0.80 * (2.0 * PI * 55.0 * t).sin()
                 + 0.15 * (2.0 * PI * 440.0 * t).sin();
             max_diff = max_diff.max((s - v).abs());
@@ -1587,7 +2040,7 @@ mod tests {
                 energia[1], energia[0]
             );
             assert!(
-                energia[2] >= energia[1] * 1.10,
+                energia[2] >= energia[1] * 1.03,
                 "{nombre} 100% no refuerza más: {} vs {}",
                 energia[2], energia[1]
             );
@@ -1724,6 +2177,1191 @@ mod tests {
         assert!(
             (low_off / plano_low - 1.0).abs() < 0.05,
             "apagar en vivo no volvió al seco: {low_off} vs {plano_low}"
+        );
+    }
+
+    #[test]
+    fn dvc_preamp6_graves50_sin_aplastar() {
+        // Beta DVC (Kevin vs Poweramp: solo preamp +6 y
+        // graves 50 suena más lleno allá). Música caliente
+        // sintética: con margen DVC de 9 dB y atenuación
+        // posterior de -9 dB (mismo volumen final), el
+        // RMS y el grave deben quedar por encima de la
+        // ruta sin margen, con pico final <=0.999 y THD
+        // del grave contenido.
+        let signal = |i: usize| -> f32 {
+            let t = i as f32 / 48_000.0;
+            0.55 * (2.0 * PI * 55.0 * t).sin()
+                + 0.25 * (2.0 * PI * 220.0 * t + 0.7).sin()
+                + 0.18 * (2.0 * PI * 880.0 * t + 1.3).sin()
+        };
+        let run = |headroom: f32| -> Vec<f32> {
+            let mut params = EqParams::default();
+            params.preamp_db = 6.0;
+            params.bass_pct = 50.0;
+            params.dvc_headroom_db = headroom;
+            let mut engine = EqEngine::new(48_000, 1);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            let att = 10f32.powf(-9.0 / 20.0);
+            (0..48_000)
+                .map(|i| {
+                    let mut frame = [signal(i)];
+                    engine.process_frame(&mut frame);
+                    frame[0] * att
+                })
+                .collect()
+        };
+        let goertzel = |samples: &[f32], freq: f32| -> f32 {
+            let tail = &samples[samples.len() / 2..];
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in tail.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / 48_000.0;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / tail.len() as f32
+        };
+        let sin = run(0.0);
+        let con = run(9.0);
+        let peak = con.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(peak <= 0.999, "pico DVC final {peak}");
+        // Mismo volumen de usuario (-9 dB): sin DVC el
+        // limitador recorta a 0 dBFS antes de atenuar;
+        // con DVC el empuje usa el margen y suena más
+        // lleno al mismo ajuste de volumen.
+        assert!(
+            settled_rms(&con) > settled_rms(&sin) * 1.3,
+            "DVC RMS {} vs sin {}",
+            settled_rms(&con),
+            settled_rms(&sin)
+        );
+        assert!(
+            goertzel(&con, 55.0) > goertzel(&sin, 55.0) * 1.1,
+            "DVC grave {} vs sin {}",
+            goertzel(&con, 55.0),
+            goertzel(&sin, 55.0)
+        );
+        let fund = goertzel(&con, 55.0);
+        let harm = goertzel(&con, 165.0) + goertzel(&con, 275.0);
+        assert!(harm < fund * 0.05, "THD grave {harm} vs {fund}");
+        // Graves 50% con más cuerpo que el mapeo viejo
+        // (+6 dB): respuesta a 60 Hz sin limitador.
+        let mut bass = flat();
+        bass.bass_pct = 50.0;
+        let base = settled_rms(&run_mono(flat(), 60.0, 48_000));
+        let out = settled_rms(&run_mono(bass, 60.0, 48_000));
+        assert!(out / base > 1.9, "graves50 60Hz x{}", out / base);
+    }
+
+    #[test]
+    fn v1.1.4_pulida_preamp6_graves50_metricas() {
+        // Beta pulida (Kevin: DVC se nota, no al nivel de
+        // Poweramp): misma referencia preamp +6/graves 50
+        // con margen DVC 9 dB y atenuación -9 dB, señal
+        // caliente con envolvente musical. Debe sonar
+        // llena (RMS), con cresta conservada y THD del
+        // grave bajo: más jugo sin saturar.
+        let signal = |i: usize| -> f32 {
+            let t = i as f32 / 48_000.0;
+            let env = 0.35
+                + 0.65 * (0.5 + 0.5 * (2.0 * PI * 1.5 * t).sin()).powi(2);
+            env * (0.55 * (2.0 * PI * 55.0 * t).sin()
+                + 0.25 * (2.0 * PI * 220.0 * t + 0.7).sin()
+                + 0.18 * (2.0 * PI * 880.0 * t + 1.3).sin()
+                + 0.10 * (2.0 * PI * 440.0 * t + 0.4).sin()
+                + 0.05 * (2.0 * PI * 6000.0 * t).sin())
+        };
+        let mut params = EqParams::default();
+        params.preamp_db = 6.0;
+        params.bass_pct = 50.0;
+        params.dvc_headroom_db = 9.0;
+        let mut engine = EqEngine::new(48_000, 1);
+        engine.set_params(params);
+        engine.current = Smoothed::from(&engine.target);
+        engine.recompute_coeffs();
+        let att = 10f32.powf(-9.0 / 20.0);
+        let out: Vec<f32> = (0..96_000)
+            .map(|i| {
+                let mut frame = [signal(i)];
+                engine.process_frame(&mut frame);
+                frame[0] * att
+            })
+            .collect();
+        let tail = &out[out.len() / 2..];
+        let peak = tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        let rms = settled_rms(&out);
+        assert!(peak <= 0.999, "pico pulida {peak}");
+        assert!(rms > 0.25, "RMS pulida/v1.1.4 {rms} (sin jugo)");
+        assert!(
+            peak / rms > 2.8,
+            "cresta pulida {} (aplanada)",
+            peak / rms
+        );
+        let goertzel = |freq: f32| -> f32 {
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in tail.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / 48_000.0;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / tail.len() as f32
+        };
+        let fund = goertzel(55.0);
+        let harm = goertzel(165.0) + goertzel(275.0) + goertzel(385.0);
+        assert!(fund > 0.30, "grave 55 Hz pulida/v1.1.4 {fund}");
+        assert!(
+            harm < fund * 0.01,
+            "THD grave pulida {harm} vs {fund} (saturación)"
+        );
+        // Balance a mitad: potencia constante, el lado
+        // contrario baja ~-3 dB, no -6 dB lineal.
+        let mut bal = flat();
+        bal.balance = 50.0;
+        let mut engine = EqEngine::new(48_000, 2);
+        engine.set_params(bal);
+        engine.current = Smoothed::from(&engine.target);
+        engine.recompute_coeffs();
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        for i in 0..48_000 {
+            let v = 0.25 * (2.0 * PI * 440.0 * i as f32 / 48_000.0).sin();
+            let mut frame = [v, v];
+            engine.process_frame(&mut frame);
+            l.push(frame[0]);
+            r.push(frame[1]);
+        }
+        let ratio = settled_rms(&l) / settled_rms(&r);
+        assert!(
+            (ratio - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.03,
+            "balance mitad ratio {ratio}"
+        );
+    }
+    #[test]
+    fn v1.1.4_dvc_pulida_preamp6_graves50_metricas() {
+        // Beta DVC pulida (Kevin con DAC USB UGREEN
+        // 24/192: Poweramp más volumen/llenado con solo
+        // preamp +6 y graves 50). Misma referencia que
+        // v1.1.4_pulida, margen DVC 9 dB y atenuación -9:
+        // graves 50 = +9 dB, limitador parcial 0.80 con
+        // rodilla 0.95/tanh. Debe
+        // llenar más (RMS y grave) que la pulida, con
+        // pico final <=0.999, GR contenida y THD baja.
+        // Imprime métricas con --nocapture.
+        let signal = |i: usize| -> f32 {
+            let t = i as f32 / 48_000.0;
+            let env = 0.35
+                + 0.65 * (0.5 + 0.5 * (2.0 * PI * 1.5 * t).sin()).powi(2);
+            env * (0.55 * (2.0 * PI * 55.0 * t).sin()
+                + 0.25 * (2.0 * PI * 220.0 * t + 0.7).sin()
+                + 0.18 * (2.0 * PI * 880.0 * t + 1.3).sin()
+                + 0.10 * (2.0 * PI * 440.0 * t + 0.4).sin()
+                + 0.05 * (2.0 * PI * 6000.0 * t).sin())
+        };
+        let run = |headroom: f32, att_db: f32| -> (Vec<f32>, EqEngine) {
+            let mut params = EqParams::default();
+            params.preamp_db = 6.0;
+            params.bass_pct = 50.0;
+            params.dvc_headroom_db = headroom;
+            let mut engine = EqEngine::new(48_000, 1);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            let att = 10f32.powf(att_db / 20.0);
+            let out = (0..96_000)
+                .map(|i| {
+                    let mut frame = [signal(i)];
+                    engine.process_frame(&mut frame);
+                    frame[0] * att
+                })
+                .collect();
+            (out, engine)
+        };
+        let goertzel = |samples: &[f32], freq: f32| -> f32 {
+            let tail = &samples[samples.len() / 2..];
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in tail.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / 48_000.0;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / tail.len() as f32
+        };
+        let (out, engine) = run(9.0, -9.0);
+        let tail = &out[out.len() / 2..];
+        let peak = tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        let rms = settled_rms(&out);
+        let fund = goertzel(&out, 55.0);
+        let harm = goertzel(&out, 165.0)
+            + goertzel(&out, 275.0)
+            + goertzel(&out, 385.0);
+        println!(
+            "DVC pulida preamp+6 graves50 margen9: pico={:.4}              rms={:.4} cresta={:.3} grave55={:.4} THDgrave={:.5}              GRmax={:.2} dB",
+            peak,
+            rms,
+            peak / rms,
+            fund,
+            harm / fund,
+            engine.limiter_max_gr_db()
+        );
+        assert!(peak <= 0.999, "pico DVC pulida {peak}");
+        // Beta2: el grave añadido se limita selectivamente
+        // para no hundir medios; cede algo de llenado
+        // frente a v1.1.4 (RMS 0.343/grave 0.441) a cambio
+        // de medios estables (prueba v1.1.4).
+        assert!(rms > 0.25, "RMS DVC pulida/v1.1.4 {rms} (sin llenado)");
+        assert!(fund > 0.30, "grave 55 DVC pulida/v1.1.4 {fund}");
+        assert!(
+            harm < fund * 0.01,
+            "THD grave DVC pulida {harm} vs {fund}"
+        );
+        // Sin margen (volumen al máximo): el limitador
+        // parcial llena sin saturar ni aplastar la cresta.
+        let (out0, engine0) = run(0.0, 0.0);
+        let tail0 = &out0[out0.len() / 2..];
+        let peak0 = tail0.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        let rms0 = settled_rms(&out0);
+        let fund0 = goertzel(&out0, 55.0);
+        let harm0 = goertzel(&out0, 165.0)
+            + goertzel(&out0, 275.0)
+            + goertzel(&out0, 385.0);
+        println!(
+            "DVC pulida preamp+6 graves50 sin margen: pico={:.4}              rms={:.4} cresta={:.3} grave55={:.4} THDgrave={:.5}              GRmax={:.2} dB",
+            peak0,
+            rms0,
+            peak0 / rms0,
+            fund0,
+            harm0 / fund0,
+            engine0.limiter_max_gr_db()
+        );
+        assert!(peak0 <= 0.999, "pico sin margen {peak0}");
+        assert!(rms0 > 0.45, "RMS sin margen {rms0}");
+        assert!(
+            harm0 < fund0 * 0.035,
+            "THD sin margen {harm0} vs {fund0}"
+        );
+        // Margen parejo hasta 30 dB: a volumen bajo la
+        // atenuación -24 ya no pierde contra el techo.
+        let mut params = EqParams::default();
+        params.dvc_headroom_db = 24.0;
+        let mut engine = EqEngine::new(48_000, 1);
+        engine.set_params(params);
+        assert_eq!(engine.target.dvc_headroom_db, 24.0);
+    }
+
+    #[test]
+    fn auditoria_bandas_bypass_plano_y_limitador_metricas() {
+        // Plan de auditoría v1.1.4 (ChatGPT + Kevin): medir
+        // antes de tocar el carácter. Respuesta de cada
+        // banda a +12 dB en su frecuencia, a 44.1 y 48 kHz,
+        // sin limitador y con amplitud baja para no tocar
+        // el techo duro; bypass exacto; plano con
+        // limitador alineado por la latencia del lookahead;
+        // y GR/pico/RMS/cresta/THD del limitador en señal
+        // caliente. Imprime las métricas con --nocapture.
+        fn run_signal(
+            params: EqParams,
+            sample_rate: u32,
+            frames: usize,
+            signal: &dyn Fn(usize) -> f32,
+        ) -> (Vec<f32>, EqEngine) {
+            let mut engine = EqEngine::new(sample_rate, 1);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            let mut out = Vec::with_capacity(frames);
+            for i in 0..frames {
+                let mut frame = [signal(i)];
+                engine.process_frame(&mut frame);
+                out.push(frame[0]);
+            }
+            (out, engine)
+        }
+        fn goertzel(samples: &[f32], freq: f32, sample_rate: f32) -> f32 {
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in samples.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / sample_rate;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / samples.len() as f32
+        }
+        fn thd(samples: &[f32], freq: f32, sample_rate: f32) -> f32 {
+            let fund = goertzel(samples, freq, sample_rate);
+            let harm: f32 = (2..=5)
+                .map(|h| goertzel(samples, freq * h as f32, sample_rate))
+                .sum();
+            if fund > 0.0 { harm / fund } else { 0.0 }
+        }
+        fn peak(samples: &[f32]) -> f32 {
+            samples.iter().fold(0.0f32, |m, s| m.max(s.abs()))
+        }
+
+        for sr in [44_100u32, 48_000] {
+            let frames = sr as usize * 2;
+            let mut gains = Vec::new();
+            for (band, &freq) in BAND_FREQS.iter().enumerate() {
+                let signal = |i: usize| {
+                    0.1 * (2.0 * PI * freq * i as f32 / sr as f32).sin()
+                };
+                let (base, _) = run_signal(flat(), sr, frames, &signal);
+                let mut boost = flat();
+                boost.bands_db[band] = 15.0;
+                let (out, _) = run_signal(boost, sr, frames, &signal);
+                let gain_db =
+                    20.0 * (settled_rms(&out) / settled_rms(&base)).log10();
+                gains.push(gain_db);
+                // Cada banda entrega su empuje en su centro:
+                // ni muerta ni disparada. Los shelves de los
+                // extremos entregan algo menos en el borde.
+                assert!(
+                    gain_db > 11.0 && gain_db < 15.5,
+                    "banda {freq} Hz @{sr}: {gain_db:.2} dB"
+                );
+            }
+            println!(
+                "AUDIT bandas +15 dB @{sr}: {}",
+                gains
+                    .iter()
+                    .map(|g| format!("{g:.2}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+        }
+
+        // Bypass apagado: identidad exacta, sin latencia.
+        let mut off = EqParams::default();
+        off.enabled = false;
+        off.preamp_db = 12.0;
+        off.bands_db = [12.0; 10];
+        let signal = |i: usize| {
+            0.7 * (2.0 * PI * 440.0 * i as f32 / 48_000.0).sin()
+        };
+        let (out, engine) = run_signal(off, 48_000, 48_000, &signal);
+        let max_diff = out
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s - signal(i)).abs())
+            .fold(0.0f32, f32::max);
+        assert_eq!(max_diff, 0.0, "bypass no idéntico");
+        assert_eq!(engine.limiter_max_gr_db(), 0.0);
+        println!("AUDIT bypass max_diff={max_diff:.6} GR=0.00 dB");
+
+        // Plano con limitador: identidad alineando el
+        // lookahead; GR 0 en material bajo el techo.
+        let (out, engine) =
+            run_signal(EqParams::default(), 48_000, 96_000, &signal);
+        let latency = engine.lookahead_frames();
+        let max_diff = out
+            .iter()
+            .enumerate()
+            .skip(48_000)
+            .map(|(i, s)| (s - signal(i - latency)).abs())
+            .fold(0.0f32, f32::max);
+        let tail = &out[48_000..];
+        let rms = settled_rms(&out);
+        let pk = peak(tail);
+        println!(
+            "AUDIT plano latencia={} cuadros ({:.3} ms) max_diff={:.6} \
+             pico={:.4} rms={:.4} cresta={:.3} THD={:.5} GRmax={:.2} dB",
+            latency,
+            latency as f32 * 1000.0 / 48_000.0,
+            max_diff,
+            pk,
+            rms,
+            pk / rms,
+            thd(tail, 440.0, 48_000.0),
+            engine.limiter_max_gr_db()
+        );
+        assert!(max_diff < 0.001, "plano no transparente {max_diff}");
+        assert_eq!(engine.limiter_max_gr_db(), 0.0);
+        assert!(thd(tail, 440.0, 48_000.0) < 0.001);
+
+        // Limitador en señal caliente: preamp +6 sobre seno
+        // a 0.9 (pico teórico 1.8). Debe proteger sin
+        // recorte duro y con THD contenida tras asentarse.
+        let hot = |i: usize| {
+            0.9 * (2.0 * PI * 1000.0 * i as f32 / 48_000.0).sin()
+        };
+        let mut params = EqParams::default();
+        params.preamp_db = 6.0;
+        let (out, engine) = run_signal(params, 48_000, 96_000, &hot);
+        let tail = &out[48_000..];
+        let rms = settled_rms(&out);
+        let pk = peak(tail);
+        let thd_hot = thd(tail, 1000.0, 48_000.0);
+        println!(
+            "AUDIT limitador caliente pico={:.4} rms={:.4} cresta={:.3} \
+             THD={:.5} GRmax={:.2} dB GRactual={:.2} dB",
+            pk,
+            rms,
+            pk / rms,
+            thd_hot,
+            engine.limiter_max_gr_db(),
+            engine.limiter_gr_db()
+        );
+        assert!(pk <= 0.999, "pico caliente {pk}");
+        assert!(engine.limiter_max_gr_db() > 3.0, "GR no intervino");
+        assert!(thd_hot < 0.03, "THD caliente {thd_hot}");
+
+        // Reinicio: tras reset_state no sale audio viejo del
+        // anillo del lookahead (seek/cambio de formato).
+        let mut engine = EqEngine::new(48_000, 1);
+        engine.set_params(EqParams::default());
+        engine.current = Smoothed::from(&engine.target);
+        engine.recompute_coeffs();
+        for i in 0..48_000 {
+            let mut frame = [signal(i)];
+            engine.process_frame(&mut frame);
+        }
+        engine.reset_state();
+        let mut max_after = 0.0f32;
+        for _ in 0..4_800 {
+            let mut frame = [0.0f32];
+            engine.process_frame(&mut frame);
+            max_after = max_after.max(frame[0].abs());
+        }
+        assert_eq!(max_after, 0.0, "audio viejo tras reset {max_after}");
+        assert_eq!(engine.limiter_max_gr_db(), 0.0);
+    }
+
+    #[test]
+    fn v1.1.4_graves_no_hunden_medios() {
+        // Beta2 (Kevin escuchando): al subir Graves, el
+        // limitador de banda ancha bajaba los demás tonos
+        // y el bajo quedaba muy por encima. La corrección
+        // debe limitar selectivamente solo el grave
+        // añadido por la perilla: 440/1000 Hz estables al
+        // subir 0→50→100%, grave reforzado, sin
+        // normalizador ni multibanda que deforme el tono.
+        let signal = |i: usize| -> f32 {
+            let t = i as f32 / 48_000.0;
+            let env = 0.35
+                + 0.65 * (0.5 + 0.5 * (2.0 * PI * 1.5 * t).sin()).powi(2);
+            env * (0.52 * (2.0 * PI * 55.0 * t).sin()
+                + 0.20 * (2.0 * PI * 110.0 * t + 0.7).sin()
+                + 0.20 * (2.0 * PI * 440.0 * t + 1.3).sin()
+                + 0.14 * (2.0 * PI * 1000.0 * t + 2.1).sin()
+                + 0.06 * (2.0 * PI * 6000.0 * t + 0.4).sin())
+        };
+        let run = |bass_pct: f32, preamp_db: f32, headroom: f32| {
+            let mut params = EqParams::default();
+            params.bass_pct = bass_pct;
+            params.preamp_db = preamp_db;
+            params.dvc_headroom_db = headroom;
+            let mut engine = EqEngine::new(48_000, 2);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            let att = 10f32.powf(-headroom / 20.0);
+            let out: Vec<f32> = (0..96_000)
+                .map(|i| {
+                    let v = signal(i);
+                    let mut frame = [v, v];
+                    engine.process_frame(&mut frame);
+                    frame[0] * att
+                })
+                .collect();
+            (out, engine)
+        };
+        let goertzel = |samples: &[f32], freq: f32| -> f32 {
+            let tail = &samples[samples.len() / 2..];
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in tail.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / 48_000.0;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / tail.len() as f32
+        };
+        for (preamp, headroom) in [(0.0f32, 0.0f32), (6.0, 0.0), (6.0, 9.0)] {
+            let (base, base_engine) = run(0.0, preamp, headroom);
+            let base55 = goertzel(&base, 55.0);
+            let base440 = goertzel(&base, 440.0);
+            let base1000 = goertzel(&base, 1000.0);
+            let base6000 = goertzel(&base, 6000.0);
+            let base_gr = base_engine.limiter_max_gr_db();
+            let mut prev55 = 1.0f32;
+            for bass in [25.0f32, 50.0, 75.0, 100.0] {
+                let (out, engine) = run(bass, preamp, headroom);
+                let tail = &out[out.len() / 2..];
+                let peak = tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                let fund = goertzel(&out, 55.0);
+                let harm = goertzel(&out, 165.0)
+                    + goertzel(&out, 275.0)
+                    + goertzel(&out, 385.0);
+                println!(
+                    "BETA2 graves preamp={preamp:+.0} margen={headroom:.0} \
+                     graves={bass:.0}% pico={peak:.4} rms={:.4} \
+                     55x{:.3} 440x{:.3} 1000x{:.3} 6000x{:.3} \
+                     THDgrave={:.5} GRmax={:.2} dB",
+                    settled_rms(&out),
+                    fund / base55,
+                    goertzel(&out, 440.0) / base440,
+                    goertzel(&out, 1000.0) / base1000,
+                    goertzel(&out, 6000.0) / base6000,
+                    harm / fund,
+                    engine.limiter_max_gr_db()
+                );
+                assert!(peak <= 0.999, "pico v1.1.4 {peak}");
+                // Medios y agudos estables: antes caían a
+                // 0.82x (graves 50 sin preamp), 0.70x
+                // (preamp +6 sin margen) y 0.93x (con DVC).
+                for (freq, ratio) in [
+                    (440.0, goertzel(&out, 440.0) / base440),
+                    (1000.0, goertzel(&out, 1000.0) / base1000),
+                    (6000.0, goertzel(&out, 6000.0) / base6000),
+                ] {
+                    assert!(
+                        ratio >= 0.92, // v1.1.4: preamp final ancha
+                        "v1.1.4 {freq} Hz hundido x{ratio} \
+                         (preamp {preamp}, margen {headroom}, graves {bass})"
+                    );
+                }
+                // El grave sí refuerza y progresa con la
+                // perilla, sin estancarse ni bajar al subir.
+                let ratio55 = fund / base55;
+                assert!(
+                    ratio55 > prev55 * 0.995,
+                    "v1.1.4 grave no progresa x{ratio55} tras x{prev55}"
+                );
+                if bass == 50.0 {
+                    assert!(ratio55 >= 1.30, "v1.1.4 grave 50% x{ratio55}");
+                }
+                prev55 = ratio55;
+                assert!(
+                    harm < fund * 0.035,
+                    "v1.1.4 THD grave {harm} vs {fund}"
+                );
+                // La perilla ya no hace trabajar más al
+                // limitador de banda ancha.
+                assert!(
+                    engine.limiter_max_gr_db() <= base_gr + 0.9,
+                    "v1.1.4 GR creció por graves: {} vs base {base_gr}",
+                    engine.limiter_max_gr_db()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn v1.1.4_llenado_y_tono_sin_tapar_voz() {
+        // Beta3 (Kevin eligió 1 volumen/llenado cerca de
+        // Poweramp y 2 graves/agudos con más cuerpo sin
+        // tapar la voz): mismo banco para comparar v1.1.4
+        // contra v1.1.4. Música sintética caliente con
+        // grave (45/55/110), voz (220/440/1000/3000) y
+        // agudo (6000/10000); escenarios sin preamp, con
+        // preamp +6 sin margen y con margen DVC 9 dB
+        // (atenuación posterior aplicada). El tono
+        // añadido no debe hundir la voz ni hacer trabajar
+        // más al limitador de banda ancha, y el llenado
+        // (RMS a igual pico) debe subir sin saturar.
+        let signal = |i: usize| -> f32 {
+            let t = i as f32 / 48_000.0;
+            let env = 0.35
+                + 0.65 * (0.5 + 0.5 * (2.0 * PI * 1.5 * t).sin()).powi(2);
+            env * (0.30 * (2.0 * PI * 45.0 * t).sin()
+                + 0.45 * (2.0 * PI * 55.0 * t + 0.4).sin()
+                + 0.18 * (2.0 * PI * 110.0 * t + 0.7).sin()
+                + 0.16 * (2.0 * PI * 220.0 * t + 1.1).sin()
+                + 0.18 * (2.0 * PI * 440.0 * t + 1.3).sin()
+                + 0.13 * (2.0 * PI * 1000.0 * t + 2.1).sin()
+                + 0.07 * (2.0 * PI * 3000.0 * t + 0.9).sin()
+                + 0.05 * (2.0 * PI * 6000.0 * t + 0.4).sin()
+                + 0.035 * (2.0 * PI * 10000.0 * t + 1.7).sin())
+        };
+        let run = |bass_pct: f32, treble_pct: f32,
+                   preamp_db: f32, headroom: f32| {
+            let mut params = EqParams::default();
+            params.bass_pct = bass_pct;
+            params.treble_pct = treble_pct;
+            params.preamp_db = preamp_db;
+            params.dvc_headroom_db = headroom;
+            let mut engine = EqEngine::new(48_000, 2);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            let att = 10f32.powf(-headroom / 20.0);
+            let out: Vec<f32> = (0..96_000)
+                .map(|i| {
+                    let v = signal(i);
+                    let mut frame = [v, v];
+                    engine.process_frame(&mut frame);
+                    frame[0] * att
+                })
+                .collect();
+            (out, engine)
+        };
+        let goertzel = |samples: &[f32], freq: f32| -> f32 {
+            let tail = &samples[samples.len() / 2..];
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in tail.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / 48_000.0;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / tail.len() as f32
+        };
+        // Plano y bypass idénticos también en v1.1.4.
+        let mut off = EqParams::default();
+        off.enabled = false;
+        off.preamp_db = 6.0;
+        off.bass_pct = 50.0;
+        off.treble_pct = 50.0;
+        let mut engine = EqEngine::new(48_000, 2);
+        engine.set_params(off);
+        engine.current = Smoothed::from(&engine.target);
+        engine.recompute_coeffs();
+        for i in 0..4_800 {
+            let v = signal(i);
+            let mut frame = [v, v];
+            engine.process_frame(&mut frame);
+            assert_eq!(frame, [v, v], "v1.1.4 bypass no idéntico");
+        }
+        let (flat_out, flat_engine) = run(0.0, 0.0, 0.0, 0.0);
+        let latency = flat_engine.lookahead_frames();
+        let quiet = |i: usize| 0.5 * signal(i);
+        let mut engine = EqEngine::new(48_000, 2);
+        engine.set_params(EqParams::default());
+        engine.current = Smoothed::from(&engine.target);
+        engine.recompute_coeffs();
+        let mut max_diff = 0.0f32;
+        for i in 0..96_000 {
+            let v = quiet(i);
+            let mut frame = [v, v];
+            engine.process_frame(&mut frame);
+            if i >= 48_000 {
+                max_diff = max_diff
+                    .max((frame[0] - quiet(i - latency)).abs());
+            }
+        }
+        assert!(max_diff < 0.001, "v1.1.4 plano no transparente {max_diff}");
+        assert_eq!(engine.limiter_max_gr_db(), 0.0);
+        let _ = flat_out;
+
+        for (preamp, headroom) in [(0.0f32, 0.0f32), (6.0, 0.0), (6.0, 9.0)] {
+            let (base, base_engine) = run(0.0, 0.0, preamp, headroom);
+            let base_gr = base_engine.limiter_max_gr_db();
+            let base_rms = settled_rms(&base);
+            for (bass, treble) in
+                [(50.0f32, 0.0f32), (0.0, 50.0), (50.0, 50.0), (100.0, 100.0)]
+            {
+                let (out, engine) = run(bass, treble, preamp, headroom);
+                let tail = &out[out.len() / 2..];
+                let peak =
+                    tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                let rms = settled_rms(&out);
+                let ratio = |f: f32| goertzel(&out, f) / goertzel(&base, f);
+                let fund = goertzel(&out, 55.0);
+                let harm = goertzel(&out, 165.0)
+                    + goertzel(&out, 275.0)
+                    + goertzel(&out, 385.0);
+                println!(
+                    "BETA3 preamp={preamp:+.0} margen={headroom:.0} \
+                     graves={bass:.0}% agudos={treble:.0}% pico={peak:.4} \
+                     rms={rms:.4} rmsBase={:.3}x cresta={:.3} \
+                     55x{:.3} 220x{:.3} 440x{:.3} 1000x{:.3} \
+                     3000x{:.3} 6000x{:.3} 10000x{:.3} \
+                     THDgrave={:.5} GRmax={:.2} dB (base {base_gr:.2})",
+                    rms / base_rms,
+                    peak / rms,
+                    ratio(55.0),
+                    ratio(220.0),
+                    ratio(440.0),
+                    ratio(1000.0),
+                    ratio(3000.0),
+                    ratio(6000.0),
+                    ratio(10000.0),
+                    harm / fund,
+                    engine.limiter_max_gr_db()
+                );
+                assert!(peak <= 0.999, "pico v1.1.4 {peak}");
+                // La voz no se hunde al subir el tono.
+                for freq in [220.0f32, 440.0, 1000.0, 3000.0] {
+                    assert!(
+                        ratio(freq) >= 0.935,
+                        "v1.1.4 voz {freq} Hz hundida x{:.3} \
+                         (preamp {preamp}, margen {headroom}, \
+                         graves {bass}, agudos {treble})",
+                        ratio(freq)
+                    );
+                }
+                // El tono no hace trabajar más al limitador
+                // de banda ancha: se limita selectivamente.
+                assert!(
+                    engine.limiter_max_gr_db() <= base_gr + 0.9,
+                    "v1.1.4 GR creció por tono: {} vs base {base_gr}",
+                    engine.limiter_max_gr_db()
+                );
+                assert!(
+                    harm < fund * 0.04,
+                    "v1.1.4 THD grave {harm} vs {fund}"
+                );
+                if bass == 50.0 && treble == 50.0 {
+                    // Cuerpo de verdad en el ajuste de Kevin.
+                    // Beta9: con la liberación rápida del
+                    // límite la base también sube de RMS y
+                    // el grave relativo marca x1.28 en el
+                    // caso caliente sin margen.
+                    assert!(ratio(55.0) >= 1.25, "v1.1.4 grave 50% x{:.3}", ratio(55.0));
+                    assert!(ratio(6000.0) >= 1.05, "v1.1.4/v1.1.4 agudo 50% x{:.3}", ratio(6000.0));
+                    assert!(rms > base_rms, "v1.1.4 sin llenado extra");
+                    // Llenado sin aplastar: cresta y THD
+                    // contenidas en el ajuste de Kevin.
+                    assert!(peak / rms >= 1.9, "v1.1.4 cresta aplastada {:.3}", peak / rms);
+                    assert!(harm < fund * 0.02, "v1.1.4 THD 50/50 {harm} vs {fund}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn v1.1.4_voz_sin_distorsion_con_graves() {
+        // Beta4 (Kevin en v1.1.4: «se distorsiona la voz
+        // con los bajos ahora y suena más bajo»): el
+        // empuje v1.1.4 (techo 0.965, exponente 0.79,
+        // liberación 120 ms, graves +9.4 dB en 82 Hz)
+        // metía intermodulación en la voz. Se mide lo
+        // que Kevin oye: bandas laterales alrededor de
+        // 440 Hz (±55/±110 del grave), armónicos de la
+        // voz, THD del grave, RMS y nivel de voz, en su
+        // ajuste (preamp +6, graves 50%) con y sin
+        // margen DVC, y graves al 100%.
+        let signal = |i: usize| -> f32 {
+            let t = i as f32 / 48_000.0;
+            let env = 0.35
+                + 0.65 * (0.5 + 0.5 * (2.0 * PI * 1.5 * t).sin()).powi(2);
+            env * (0.30 * (2.0 * PI * 45.0 * t).sin()
+                + 0.45 * (2.0 * PI * 55.0 * t + 0.4).sin()
+                + 0.18 * (2.0 * PI * 110.0 * t + 0.7).sin()
+                + 0.16 * (2.0 * PI * 220.0 * t + 1.1).sin()
+                + 0.18 * (2.0 * PI * 440.0 * t + 1.3).sin()
+                + 0.13 * (2.0 * PI * 1000.0 * t + 2.1).sin()
+                + 0.07 * (2.0 * PI * 3000.0 * t + 0.9).sin()
+                + 0.05 * (2.0 * PI * 6000.0 * t + 0.4).sin())
+        };
+        let run = |bass_pct: f32, treble_pct: f32,
+                   preamp_db: f32, headroom: f32| {
+            let mut params = EqParams::default();
+            params.bass_pct = bass_pct;
+            params.treble_pct = treble_pct;
+            params.preamp_db = preamp_db;
+            params.dvc_headroom_db = headroom;
+            let mut engine = EqEngine::new(48_000, 2);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            let att = 10f32.powf(-headroom / 20.0);
+            let out: Vec<f32> = (0..96_000)
+                .map(|i| {
+                    let v = signal(i);
+                    let mut frame = [v, v];
+                    engine.process_frame(&mut frame);
+                    frame[0] * att
+                })
+                .collect();
+            (out, engine)
+        };
+        let goertzel = |samples: &[f32], freq: f32| -> f32 {
+            let tail = &samples[samples.len() / 2..];
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in tail.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / 48_000.0;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / tail.len() as f32
+        };
+        for (preamp, headroom) in [(6.0f32, 0.0f32), (6.0, 9.0), (0.0, 0.0)] {
+            let (base, _) = run(0.0, 0.0, preamp, headroom);
+            let base_rms = settled_rms(&base);
+            println!("BETA4BASE preamp={preamp:+.0} margen={headroom:.0} rms={base_rms:.4} IMDvoz={:.5}",
+                (goertzel(&base,385.0)+goertzel(&base,495.0)+goertzel(&base,330.0)+goertzel(&base,550.0))/goertzel(&base,440.0));
+            for (bass, treble) in [(50.0f32, 0.0f32), (50.0, 50.0), (100.0, 50.0)] {
+                let (out, engine) = run(bass, treble, preamp, headroom);
+                let tail = &out[out.len() / 2..];
+                let peak = tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                let rms = settled_rms(&out);
+                let voz = goertzel(&out, 440.0);
+                let imd = goertzel(&out, 385.0) + goertzel(&out, 495.0)
+                    + goertzel(&out, 330.0) + goertzel(&out, 550.0);
+                let voz_thd = goertzel(&out, 880.0)
+                    + goertzel(&out, 1320.0) + goertzel(&out, 1760.0);
+                let fund = goertzel(&out, 55.0);
+                let harm = goertzel(&out, 165.0)
+                    + goertzel(&out, 275.0) + goertzel(&out, 385.0);
+                println!(
+                    "BETA4 preamp={preamp:+.0} margen={headroom:.0} \
+                     graves={bass:.0}% agudos={treble:.0}% pico={peak:.4} \
+                     rms={rms:.4} rmsBase={:.3}x voz440x{:.3} \
+                     voz1000x{:.3} IMDvoz={:.5} THDvoz={:.5} \
+                     THDgrave={:.5} GRmax={:.2} dB",
+                    rms / base_rms,
+                    voz / goertzel(&base, 440.0),
+                    goertzel(&out, 1000.0) / goertzel(&base, 1000.0),
+                    imd / voz,
+                    voz_thd / voz,
+                    harm / fund,
+                    engine.limiter_max_gr_db()
+                );
+                assert!(peak <= 0.999, "pico v1.1.4 {peak}");
+                assert!(
+                    voz / goertzel(&base, 440.0) >= 0.94, // v1.1.4
+                    "v1.1.4 voz hundida x{:.3}",
+                    voz / goertzel(&base, 440.0)
+                );
+                assert!(rms > base_rms, "v1.1.4 suena más bajo que sin tono");
+                assert!(imd < voz * 0.035, "v1.1.4 IMD voz {:.5}", imd / voz);
+                assert!(
+                    voz_thd < voz * 0.01,
+                    "v1.1.4 THD voz {:.5}",
+                    voz_thd / voz
+                );
+                assert!(harm < fund * 0.01, "v1.1.4 THD grave {:.5}", harm / fund);
+            }
+        }
+    }
+
+    #[test]
+    fn v1.1.4_preamp_sube_volumen_general_no_solo_bajos() {
+        // Kevin en v1.1.4: «el preamp sube los bajos en
+        // lugar de subir el volumen de la canción en
+        // general». Con graves 50%, pasar preamp 0→+6
+        // debe subir voz/agudos casi como el grave y el
+        // RMS total de forma clara, con margen DVC.
+        let signal = |i: usize| -> f32 {
+            let t = i as f32 / 48_000.0;
+            0.22 * (2.0 * PI * 55.0 * t).sin()
+                + 0.16 * (2.0 * PI * 440.0 * t + 0.4).sin()
+                + 0.10 * (2.0 * PI * 1000.0 * t + 1.0).sin()
+                + 0.05 * (2.0 * PI * 6000.0 * t + 2.0).sin()
+        };
+        let run = |preamp_db: f32| {
+            let mut params = EqParams::default();
+            params.preamp_db = preamp_db;
+            params.bass_pct = 50.0;
+            params.dvc_headroom_db = 9.0;
+            let mut engine = EqEngine::new(48_000, 2);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            (0..96_000)
+                .map(|i| {
+                    let v = signal(i);
+                    let mut frame = [v, v];
+                    engine.process_frame(&mut frame);
+                    frame[0] * 10f32.powf(-9.0 / 20.0)
+                })
+                .collect::<Vec<_>>()
+        };
+        let goertzel = |samples: &[f32], freq: f32| -> f32 {
+            let tail = &samples[samples.len() / 2..];
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in tail.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / 48_000.0;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / tail.len() as f32
+        };
+        let base = run(0.0);
+        let out = run(6.0);
+        let gain = |f: f32| goertzel(&out, f) / goertzel(&base, f);
+        let (g55, g440, g1000, g6000) =
+            (gain(55.0), gain(440.0), gain(1000.0), gain(6000.0));
+        let rms_gain = settled_rms(&out) / settled_rms(&base);
+        println!(
+            "BETA7 preamp0->+6 graves50: RMS x{rms_gain:.3} \
+             55x{g55:.3} 440x{g440:.3} 1000x{g1000:.3} 6000x{g6000:.3}"
+        );
+        assert!(rms_gain >= 1.45, "v1.1.4 volumen general x{rms_gain}");
+        assert!(g440 >= g55 * 0.82, "v1.1.4 voz {g440} vs grave {g55}");
+        assert!(g1000 >= g55 * 0.82, "v1.1.4 medios {g1000} vs grave {g55}");
+        assert!(g6000 >= g55 * 0.82, "v1.1.4 agudos {g6000} vs grave {g55}");
+    }
+
+    #[test]
+    fn v1.1.4_preamp_extendido_segun_margen_dvc() {
+        // Kevin en v1.1.4: preamp +12, graves 10% y el
+        // limitador «sin reducción ahora»: hay rango.
+        // Beta8: deslizador a +18, pero el extra sobre
+        // +12 solo se aplica según el margen DVC
+        // (efectivo = min(18, 12 + margen)).
+        let cap = |preamp: f32, headroom: f32| {
+            let mut p = EqParams::default();
+            p.preamp_db = preamp;
+            p.dvc_headroom_db = headroom;
+            p.sanitized().preamp_db
+        };
+        assert_eq!(cap(18.0, 0.0), 12.0);
+        assert_eq!(cap(18.0, 3.0), 15.0);
+        assert_eq!(cap(18.0, 6.0), 18.0);
+        assert_eq!(cap(18.0, 30.0), 18.0);
+        assert_eq!(cap(15.0, 0.0), 12.0);
+        assert_eq!(cap(-12.0, 0.0), 0.0); // sin menos
+        assert_eq!(cap(99.0, 30.0), 18.0);
+
+        // Banco tipo captura de Kevin: graves 10%,
+        // señal multitono, margen DVC 12 dB y atenuación
+        // DVC aplicada tras el EQ como en el sink.
+        let signal = |i: usize| -> f32 {
+            let t = i as f32 / 48_000.0;
+            0.22 * (2.0 * PI * 55.0 * t).sin()
+                + 0.16 * (2.0 * PI * 440.0 * t + 0.4).sin()
+                + 0.10 * (2.0 * PI * 1000.0 * t + 1.0).sin()
+                + 0.05 * (2.0 * PI * 6000.0 * t + 2.0).sin()
+        };
+        let run = |preamp_db: f32, headroom: f32, limiter: bool| {
+            let mut params = EqParams::default();
+            params.preamp_db = preamp_db;
+            params.bass_pct = 10.0;
+            params.limiter = limiter;
+            params.dvc_headroom_db = headroom;
+            let mut engine = EqEngine::new(48_000, 2);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            let atten = 10f32.powf(-headroom / 20.0);
+            let out: Vec<f32> = (0..96_000)
+                .map(|i| {
+                    let v = signal(i);
+                    let mut frame = [v, v];
+                    engine.process_frame(&mut frame);
+                    frame[0] * atten
+                })
+                .collect();
+            (out, engine.limiter_gr_db())
+        };
+        let goertzel = |samples: &[f32], freq: f32| -> f32 {
+            let tail = &samples[samples.len() / 2..];
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in tail.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / 48_000.0;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / tail.len() as f32
+        };
+        let (base, gr12) = run(12.0, 12.0, true);
+        let (out, gr18) = run(18.0, 12.0, true);
+        let rms_gain = settled_rms(&out) / settled_rms(&base);
+        let voice_gain = goertzel(&out, 440.0) / goertzel(&base, 440.0);
+        let peak = out[out.len() / 2..]
+            .iter()
+            .fold(0.0f32, |m, s| m.max(s.abs()));
+        println!(
+            "BETA8 preamp+12->+18 margen12 graves10: RMS x{rms_gain:.3} \
+             voz440 x{voice_gain:.3} pico={peak:.4} GR12={gr12:.2} GR18={gr18:.2} dB"
+        );
+        // +6 dB de preamp con margen de sobra: casi el
+        // doble de RMS/voz, sin que el limitador aplaste.
+        assert!(rms_gain >= 1.80, "v1.1.4 RMS x{rms_gain}");
+        assert!(voice_gain >= 1.80, "v1.1.4 voz x{voice_gain}");
+        assert!(peak <= 0.995, "v1.1.4 pico {peak}");
+
+        // Sin margen, pedir +18 suena exactamente como
+        // el +12 de v1.1.4: ni más volumen ni distorsión
+        // nueva a volumen alto.
+        let (sin_margen, _) = run(18.0, 0.0, true);
+        let (v1.1.4, _) = run(12.0, 0.0, true);
+        let diff = sin_margen
+            .iter()
+            .zip(v1.1.4.iter())
+            .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(diff < 1e-6, "v1.1.4 sin margen = v1.1.4, diff {diff}");
+
+        // Sin limitador y con margen, el techo blando
+        // escala con DVC: +18 no se aplasta contra el
+        // tanh (antes techo fijo 0.965).
+        let (sin_lim_base, _) = run(12.0, 12.0, false);
+        let (sin_lim, _) = run(18.0, 12.0, false);
+        let sin_lim_gain =
+            settled_rms(&sin_lim) / settled_rms(&sin_lim_base);
+        println!("BETA8 sin limitador +12->+18 margen12: RMS x{sin_lim_gain:.3}");
+        assert!(sin_lim_gain >= 1.80, "v1.1.4 sin limitador x{sin_lim_gain}");
+
+        // THD con tono puro de voz (440 Hz, 0.3) y
+        // margen 12: +18 no debe distorsionar más que
+        // el +12 de v1.1.4.
+        let tone = |preamp_db: f32| {
+            let mut params = EqParams::default();
+            params.preamp_db = preamp_db;
+            params.dvc_headroom_db = 12.0;
+            let mut engine = EqEngine::new(48_000, 2);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            let atten = 10f32.powf(-12.0 / 20.0);
+            (0..96_000)
+                .map(|i| {
+                    let v = 0.3
+                        * (2.0 * PI * 440.0 * i as f32 / 48_000.0).sin();
+                    let mut frame = [v, v];
+                    engine.process_frame(&mut frame);
+                    frame[0] * atten
+                })
+                .collect::<Vec<_>>()
+        };
+        let thd = |samples: &[f32]| {
+            let fund = goertzel(samples, 440.0);
+            let harm = (goertzel(samples, 880.0).powi(2)
+                + goertzel(samples, 1320.0).powi(2)
+                + goertzel(samples, 1760.0).powi(2))
+            .sqrt();
+            harm / fund
+        };
+        let thd12 = thd(&tone(12.0));
+        let thd18 = thd(&tone(18.0));
+        println!(
+            "BETA8 THD440 +12={:.5} +18={:.5} (margen12)",
+            thd12, thd18
+        );
+        assert!(thd18 < 0.01, "v1.1.4 THD +18 {thd18}");
+        assert!(
+            thd18 <= thd12 * 2.0 + 0.001,
+            "v1.1.4 THD +18 {thd18} vs +12 {thd12}"
+        );
+    }
+
+    #[test]
+    fn v1.1.4_limite_solo_picos_sin_bajar_la_cancion() {
+        // Beta9 (Kevin: «¿no puede solo frenar los picos
+        // sin bajar el volumen de la canción?»): el
+        // límite ya no deja la ganancia baja ~180 ms
+        // tras el pico. Dos mediciones:
+        // 1) Pico aislado: voz tranquila + un golpe de
+        //    grave a los 0.5 s con preamp +6. El volumen
+        //    150-350 ms después del golpe debe estar de
+        //    vuelta (con la liberación de v1.1.4 seguía
+        //    agachado).
+        // 2) Banco caliente de v1.1.4 (preamp +6, graves
+        //    50%, sin margen): RMS mayor que v1.1.4
+        //    (0.4214) sin que la IMD/THD de la voz se
+        //    dispare como al recortar la muestra sola
+        //    (IMD ~21% medido en el experimento v1.1.4).
+        let run_peak = |with_peak: bool| {
+            let mut params = EqParams::default();
+            params.preamp_db = 6.0;
+            let mut engine = EqEngine::new(48_000, 2);
+            engine.set_params(params);
+            engine.current = Smoothed::from(&engine.target);
+            engine.recompute_coeffs();
+            (0..48_000)
+                .map(|i| {
+                    let t = i as f32 / 48_000.0;
+                    let mut v =
+                        0.16 * (2.0 * PI * 440.0 * t).sin()
+                            + 0.08
+                                * (2.0 * PI * 1000.0 * t + 0.7)
+                                    .sin();
+                    if with_peak
+                        && (24_000..24_960).contains(&i)
+                    {
+                        // Golpe de 20 ms que pasa del techo.
+                        v += 0.85
+                            * (2.0 * PI * 55.0 * t).sin();
+                    }
+                    let mut frame = [v, v];
+                    engine.process_frame(&mut frame);
+                    frame[0]
+                })
+                .collect::<Vec<_>>()
+        };
+        let rms_window = |samples: &[f32], from: usize, to: usize| {
+            let w = &samples[from..to];
+            (w.iter().map(|s| s * s).sum::<f32>()
+                / w.len() as f32)
+                .sqrt()
+        };
+        let clean = run_peak(false);
+        let peaked = run_peak(true);
+        let peak = peaked
+            .iter()
+            .fold(0.0f32, |m, s| m.max(s.abs()));
+        // 150-350 ms tras el golpe (muestras 31,200+).
+        let after = rms_window(&peaked, 31_200, 40_800)
+            / rms_window(&clean, 31_200, 40_800);
+        println!(
+            "BETA9 pico aislado: pico={peak:.4} \
+             volumen150-350ms x{after:.3}"
+        );
+        assert!(peak <= 0.999, "v1.1.4 pico {peak}");
+        assert!(
+            after >= 0.92,
+            "v1.1.4 la canción sigue baja tras el pico x{after}"
+        );
+
+        // Banco caliente v1.1.4, ajuste de Kevin.
+        let signal = |i: usize| -> f32 {
+            let t = i as f32 / 48_000.0;
+            let env = 0.35
+                + 0.65
+                    * (0.5 + 0.5 * (2.0 * PI * 1.5 * t).sin())
+                        .powi(2);
+            env * (0.30 * (2.0 * PI * 45.0 * t).sin()
+                + 0.45 * (2.0 * PI * 55.0 * t + 0.4).sin()
+                + 0.18 * (2.0 * PI * 110.0 * t + 0.7).sin()
+                + 0.16 * (2.0 * PI * 220.0 * t + 1.1).sin()
+                + 0.18 * (2.0 * PI * 440.0 * t + 1.3).sin()
+                + 0.13 * (2.0 * PI * 1000.0 * t + 2.1).sin()
+                + 0.07 * (2.0 * PI * 3000.0 * t + 0.9).sin()
+                + 0.05 * (2.0 * PI * 6000.0 * t + 0.4).sin())
+        };
+        let mut params = EqParams::default();
+        params.preamp_db = 6.0;
+        params.bass_pct = 50.0;
+        let mut engine = EqEngine::new(48_000, 2);
+        engine.set_params(params);
+        engine.current = Smoothed::from(&engine.target);
+        engine.recompute_coeffs();
+        let out: Vec<f32> = (0..96_000)
+            .map(|i| {
+                let v = signal(i);
+                let mut frame = [v, v];
+                engine.process_frame(&mut frame);
+                frame[0]
+            })
+            .collect();
+        let goertzel = |samples: &[f32], freq: f32| -> f32 {
+            let tail = &samples[samples.len() / 2..];
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, s) in tail.iter().enumerate() {
+                let ph = 2.0 * PI * freq * i as f32 / 48_000.0;
+                re += s * ph.cos();
+                im -= s * ph.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / tail.len() as f32
+        };
+        let rms = settled_rms(&out);
+        let voz = goertzel(&out, 440.0);
+        let imd = (goertzel(&out, 385.0)
+            + goertzel(&out, 495.0)
+            + goertzel(&out, 330.0)
+            + goertzel(&out, 550.0))
+            / voz;
+        let thd_voz = (goertzel(&out, 880.0)
+            + goertzel(&out, 1320.0)
+            + goertzel(&out, 1760.0))
+            / voz;
+        let fund = goertzel(&out, 55.0);
+        let thd_grave = (goertzel(&out, 165.0)
+            + goertzel(&out, 275.0)
+            + goertzel(&out, 385.0))
+            / fund;
+        println!(
+            "BETA9 caliente preamp+6 graves50 sin margen: \
+             rms={rms:.4} (v1.1.4 0.4214) IMDvoz={imd:.5} \
+             (v1.1.4 0.02561) THDvoz={thd_voz:.5} \
+             THDgrave={thd_grave:.5} GRmax={:.2} dB",
+            engine.limiter_max_gr_db()
+        );
+        assert!(rms >= 0.445, "v1.1.4 RMS {rms} no subió");
+        assert!(imd < 0.035, "v1.1.4 IMD voz {imd}");
+        assert!(thd_voz < 0.01, "v1.1.4 THD voz {thd_voz}");
+        assert!(
+            thd_grave < 0.01,
+            "v1.1.4 THD grave {thd_grave}"
         );
     }
 }

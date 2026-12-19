@@ -188,7 +188,7 @@ class MusicService : Service() {
         )
 
     private fun buildNotification(): Notification {
-        val playing = MusicEngine.isPlaying
+        val playing = MusicEngine.playIntent
         val openIntent = PendingIntent.getActivity(
             this, 10,
             Intent(this, MusicActivity::class.java)
@@ -245,7 +245,11 @@ class MusicService : Service() {
     private fun updateSession() {
         val s = session ?: return
         val p = MusicEngine.player ?: return
-        val state = if (p.isPlaying) PlaybackState.STATE_PLAYING
+        // Estado por intención (v1.1.4): en duck o
+        // transitorio con reanudar pendiente no parpadea
+        // entre PLAYING y PAUSED; la velocidad sí es la
+        // real.
+        val state = if (MusicEngine.playIntent) PlaybackState.STATE_PLAYING
             else PlaybackState.STATE_PAUSED
         s.setPlaybackState(
             PlaybackState.Builder()
@@ -324,6 +328,8 @@ class MusicActivity : Activity() {
     // Salida de audio bajo el Ecualizador (v0.3.40).
     private var outputIcon: PromoIconView? = null
     private var outputLabel: TextView? = null
+    // Beta8: «Salida: estándar/Hi-res» sobre el dispositivo.
+    private var outputKindLabel: TextView? = null
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(
             addedDevices: Array<out AudioDeviceInfo>?
@@ -358,6 +364,7 @@ class MusicActivity : Activity() {
     private var lyricsLineViews: List<TextView> = emptyList()
     private var activeLyricIndex = -2
     private var activeWordIndex = -2
+    private var activeWordBucket = -1
     private var highlightedLineView: TextView? = null
     private var extrasKey: String? = null
     private var extrasPath: String? = null
@@ -381,8 +388,10 @@ class MusicActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             runCatching { updateProgress() }
-            // 250 ms: la lírica sincronizada se siente al ritmo.
-            handler.postDelayed(this, 250)
+            // Beta 90: con letra visible el tick va a 80 ms
+            // para rellenar cada palabra de forma fluida;
+            // sin letra, 250 ms basta y gasta menos.
+            handler.postDelayed(this, if (lyricsOn) 80 else 250)
         }
     }
 
@@ -390,12 +399,13 @@ class MusicActivity : Activity() {
         super.onCreate(savedInstanceState)
         L.init(this)
         PlumaDiagnostics.noteZone(L.t("Música"))
-        if (!MusicEngine.active && MusicEngine.queuePaths.isEmpty()) {
-            // v1.1.0: cola guardada al cerrar; continúa donde
-            // iba, en pausa, sin perder la canción.
-            runCatching { MusicEngine.restoreSavedQueue(this) }
-        }
-        if (!MusicEngine.active && MusicEngine.queuePaths.isEmpty()) {
+        // Beta 1.1.4 (89): al volver del segundo plano
+        // sin reproducir, el reproductor puede venir
+        // vacío/IDLE/ENDED o el proceso recién recreado.
+        // Se conserva si está sano y si no se recarga la
+        // cola en memoria o la guardada, en pausa.
+        runCatching { MusicEngine.ensureRestored(this) }
+        if (MusicEngine.queuePaths.isEmpty()) {
             // Proceso reiniciado sin cola (p. ej. desde la
             // notificación tras matar la app): al explorador.
             runCatching {
@@ -492,6 +502,10 @@ class MusicActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // La pantalla puede seguir en la tarea aunque el
+        // reproductor se haya vaciado detrás: restaurar
+        // antes de pintar, no «Sin canción» a 0:00.
+        runCatching { MusicEngine.ensureRestored(this) }
         handler.removeCallbacks(tick)
         handler.post(tick)
         runCatching { refresh() }
@@ -505,12 +519,28 @@ class MusicActivity : Activity() {
     }
 
     override fun onPause() {
+        // Foto de canción/cola/posición confirmada en
+        // disco antes de quedar en segundo plano.
+        runCatching { MusicEngine.persistForBackground(this) }
         handler.removeCallbacks(tick)
         runCatching {
             val am = getSystemService(AUDIO_SERVICE) as AudioManager
             am.unregisterAudioDeviceCallback(audioDeviceCallback)
         }
         super.onPause()
+    }
+
+    /** Beta8: «Salida: estándar» o «Salida: Hi-res» sobre
+     *  el dispositivo, según la ruta real del sink. */
+    private fun updateOutputKind() {
+        val view = outputKindLabel ?: return
+        view.text = if (
+            HiResRules.outputKindIsHiRes(HiResState.label)
+        ) {
+            L.t("Salida: Hi-res")
+        } else {
+            L.t("Salida: estándar")
+        }
     }
 
     /** Qué dispositivo reproduce (v0.3.40), sin permisos
@@ -561,6 +591,7 @@ class MusicActivity : Activity() {
         }
         label.text = output.label
         label.contentDescription = L.t("Reproduciendo en {0}", output.label)
+        updateOutputKind()
         outputIcon?.icon = when (output.kind) {
             AudioOutputRules.Kind.BLUETOOTH -> PromoIcon.BLUETOOTH
             AudioOutputRules.Kind.WIRED,
@@ -799,9 +830,11 @@ class MusicActivity : Activity() {
                             kotlin.math.abs(dx) >
                             kotlin.math.abs(dy) * 1.4f
                         ) {
-                            if (dx < 0) MusicEngine.next()
-                            else MusicEngine.previous()
-                            refresh()
+                            swipeChangeSong(
+                                swipeFadeDirection(
+                                    dx, dp(56).toFloat()
+                                ) < 0
+                            )
                             return@setOnTouchListener true
                         }
                     }
@@ -1037,9 +1070,11 @@ class MusicActivity : Activity() {
                 override fun onStartTrackingTouch(sb: SeekBar?) { seeking = true }
                 override fun onStopTrackingTouch(sb: SeekBar?) {
                     seeking = false
-                    val p = MusicEngine.player ?: return
-                    if (p.duration > 0) {
-                        p.seekTo(p.duration * (sb?.progress ?: 0) / 1000)
+                    val duration = MusicEngine.currentDurationMs()
+                    if (duration > 0) {
+                        MusicEngine.seekTo(
+                            duration * (sb?.progress ?: 0) / 1000
+                        )
                     }
                 }
             })
@@ -1209,10 +1244,24 @@ class MusicActivity : Activity() {
         // Salida de audio (v0.3.40, zona marcada por
         // Kevin): icono dibujado + texto claro bajo el
         // Ecualizador, en vivo al conectar/desconectar.
+        // Beta8: encima del dispositivo, «Salida:
+        // estándar» o «Salida: Hi-res».
+        outputKindLabel = TextView(this).apply {
+            textSize = 13.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.accent)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        body.addView(outputKindLabel)
         val outputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         }
         val (outputIconView, outputDrawn) = promoIconOrSymbol(
             PromoIcon.SPEAKER, pal.accent, 20, L.t("Salida"), 12f
@@ -1348,6 +1397,38 @@ class MusicActivity : Activity() {
                             artFrame.rotationY = 0f
                         }
                     }
+                    .start()
+            }
+            .start()
+    }
+
+    private var swipeAnimating = false
+
+    /**
+     * Fade in/out al deslizar para cambiar de canción
+     * (v1.1.4, Kevin): la carátula sale desvaneciéndose
+     * hacia el lado del gesto, cambia la canción y la
+     * nueva entra desde el lado contrario. Si ya hay una
+     * transición en curso, el gesto se ignora para no
+     * encimar animaciones ni saltar dos canciones.
+     */
+    private fun swipeChangeSong(next: Boolean) {
+        if (swipeAnimating) return
+        swipeAnimating = true
+        val outX = if (next) -dp(56).toFloat() else dp(56).toFloat()
+        artFrame.animate().cancel()
+        artFrame.animate()
+            .alpha(0f).translationX(outX)
+            .setDuration(150)
+            .withEndAction {
+                if (next) MusicEngine.next()
+                else MusicEngine.previous()
+                refresh()
+                artFrame.translationX = -outX
+                artFrame.animate()
+                    .alpha(1f).translationX(0f)
+                    .setDuration(220)
+                    .withEndAction { swipeAnimating = false }
                     .start()
             }
             .start()
@@ -1541,6 +1622,7 @@ class MusicActivity : Activity() {
         lyricsLineViews = emptyList()
         activeLyricIndex = -2
         activeWordIndex = -2
+        activeWordBucket = -1
         highlightedLineView = null
         val lyrics = currentLyrics
         if (lyrics == null || lyrics.isEmpty) {
@@ -1595,14 +1677,23 @@ class MusicActivity : Activity() {
         val index = currentLyricIndex(lyrics.lines, position)
         val wordIndex = lyrics.lines.getOrNull(index)
             ?.let { currentLyricWordIndex(it, position) } ?: -1
+        val progress = lyrics.lines.getOrNull(index)?.let {
+            lyricWordProgress(
+                it, wordIndex, position,
+                lyrics.lines.getOrNull(index + 1)?.timeMs
+            )
+        } ?: 0f
+        val bucket = (progress * 20).toInt()
         if (index == activeLyricIndex &&
-            wordIndex == activeWordIndex && !forceScroll
+            wordIndex == activeWordIndex &&
+            bucket == activeWordBucket && !forceScroll
         ) {
             return
         }
         val lineChanged = index != activeLyricIndex
         activeLyricIndex = index
         activeWordIndex = wordIndex
+        activeWordBucket = bucket
         if (lineChanged || forceScroll) {
             lyricsLineViews.forEachIndexed { i, view ->
                 when {
@@ -1628,7 +1719,15 @@ class MusicActivity : Activity() {
                 }
             }
         }
-        applyWordHighlight(lyrics, index, wordIndex)
+        applyWordHighlight(lyrics, index, wordIndex, progress)
+        if (lineChanged) {
+            lyricsLineViews.getOrNull(index)?.let { view ->
+                view.alpha = 0.35f
+                view.scaleX = 0.97f; view.scaleY = 0.97f
+                view.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(220).start()
+            }
+        }
         if (!lineChanged && !forceScroll) return
         val target = lyricsLineViews.getOrNull(index.coerceAtLeast(0))
             ?: return
@@ -1640,7 +1739,8 @@ class MusicActivity : Activity() {
 
     /** Pinta la palabra/sílaba actual; limpia la anterior. */
     private fun applyWordHighlight(
-        lyrics: ParsedLyrics, lineIndex: Int, wordIndex: Int
+        lyrics: ParsedLyrics, lineIndex: Int, wordIndex: Int,
+        progress: Float = 1f
     ) {
         val view = lyricsLineViews.getOrNull(lineIndex)
         val previous = highlightedLineView
@@ -1665,15 +1765,32 @@ class MusicActivity : Activity() {
         val spanned = SpannableString(line.text)
         val start = word.start.coerceIn(0, line.text.length)
         val end = word.end.coerceIn(start, line.text.length)
+        // Beta 90: lo ya cantado queda blanco, la palabra
+        // actual se rellena carácter a carácter según el
+        // avance y el fondo sube de intensidad con él.
+        if (start > 0) {
+            spanned.setSpan(
+                ForegroundColorSpan(Color.argb(235, 255, 255, 255)),
+                0, start, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
         if (end > start) {
+            val filled = start + ((end - start) * progress)
+                .toInt().coerceIn(0, end - start)
+            val alpha = (70 + 90 * progress).toInt()
             spanned.setSpan(
-                BackgroundColorSpan(Color.argb(110, 45, 212, 191)),
+                BackgroundColorSpan(
+                    Color.argb(alpha, 45, 212, 191)
+                ),
                 start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
             )
-            spanned.setSpan(
-                ForegroundColorSpan(Color.WHITE),
-                start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
+            if (filled > start) {
+                spanned.setSpan(
+                    ForegroundColorSpan(Color.WHITE),
+                    start, filled,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
         }
         view.text = spanned
         highlightedLineView = view
@@ -1872,7 +1989,7 @@ class MusicActivity : Activity() {
      * resaltada en turquesa y tocar una salta a ella. Artista y
      * duración se leen en segundo plano sin congelar la pantalla.
      */
-    private fun showQueue() {
+    private fun showQueue(initialScrollY: Int? = null) {
         val paths = MusicEngine.queuePaths
         if (paths.isEmpty()) {
             toast(L.t("La cola está vacía"))
@@ -1922,6 +2039,9 @@ class MusicActivity : Activity() {
         val rowsBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+        // Para conservar el scroll al quitar una fila y
+        // repintar la hoja (v1.1.4).
+        var scrollRef: ScrollView? = null
         val detailViews = mutableListOf<TextView>()
         paths.forEachIndexed { index, path ->
             val isCurrent = index == current
@@ -2023,6 +2143,43 @@ class MusicActivity : Activity() {
             texts.addView(detail)
             detailViews.add(detail)
             row.addView(texts)
+            // Quitar de la cola (v1.1.4, Kevin eligió cola
+            // fácil de arrastrar/quitar): botón ✕ claro en
+            // cada fila, con descripción accesible. Quitar
+            // otra no toca la que suena; quitar la que
+            // suena salta a la siguiente conservando
+            // play/pausa (QueueEditRules).
+            val removeButton = TextView(this).apply {
+                text = "✕"
+                textSize = 17f
+                setTextColor(pal.muted)
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                contentDescription = L.t(
+                    "Quitar {0} de la cola",
+                    name.substringBeforeLast('.', name)
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(44), dp(52)
+                )
+                setOnClickListener {
+                    val at = rowsBox.indexOfChild(row)
+                    if (at < 0) return@setOnClickListener
+                    val keepScroll = scrollRef?.scrollY
+                    if (MusicEngine.removeQueueItem(
+                            this@MusicActivity, at
+                        )
+                    ) {
+                        dialog.dismiss()
+                        refresh()
+                        if (MusicEngine.queuePaths.isNotEmpty()) {
+                            showQueue(keepScroll)
+                        }
+                    }
+                }
+            }
+            row.addView(removeButton)
             // Asa para reordenar arrastrando (v1.1.0).
             val handle = TextView(this).apply {
                 text = "≡"
@@ -2043,6 +2200,9 @@ class MusicActivity : Activity() {
                         dragStartY = event.rawY
                         dragIndex = rowsBox.indexOfChild(row)
                         row.elevation = dp(8).toFloat()
+                        // Beta3: el ScrollView no roba el
+                        // arrastre a mitad de camino.
+                        row.parent?.requestDisallowInterceptTouchEvent(true)
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
@@ -2067,6 +2227,7 @@ class MusicActivity : Activity() {
                     MotionEvent.ACTION_UP,
                     MotionEvent.ACTION_CANCEL -> {
                         row.elevation = 0f
+                        row.parent?.requestDisallowInterceptTouchEvent(false)
                         refresh()
                         true
                     }
@@ -2080,6 +2241,7 @@ class MusicActivity : Activity() {
             isVerticalScrollBarEnabled = false
             addView(rowsBox)
         }
+        scrollRef = scroll
         val maxHeight = (resources.displayMetrics.heightPixels * 0.62).toInt()
         panel.addView(
             scroll,
@@ -2098,14 +2260,22 @@ class MusicActivity : Activity() {
             setGravity(Gravity.BOTTOM)
         }
         dialog.show()
-        // Dejar la que suena a la vista al abrir.
+        // Dejar la que suena a la vista al abrir; al
+        // repintar tras quitar una fila (v1.1.4), se
+        // conserva donde estaba Kevin.
         scroll.post {
-            val target = rowsBox.getChildAt(current.coerceAtLeast(0))
-            if (target != null) {
-                scroll.scrollTo(
-                    0,
-                    (target.top - scroll.height / 3).coerceAtLeast(0)
-                )
+            if (initialScrollY != null) {
+                scroll.scrollTo(0, initialScrollY)
+            } else {
+                val target =
+                    rowsBox.getChildAt(current.coerceAtLeast(0))
+                if (target != null) {
+                    scroll.scrollTo(
+                        0,
+                        (target.top - scroll.height / 3)
+                            .coerceAtLeast(0)
+                    )
+                }
             }
         }
         // Artista y duración en segundo plano, fila a fila.
@@ -2157,11 +2327,11 @@ class MusicActivity : Activity() {
         queueView.text = if (MusicEngine.queuePaths.isEmpty()) ""
             else L.t("Canción {0} de {1}", MusicEngine.currentIndex + 1, MusicEngine.queuePaths.size)
         playIcon?.icon =
-            if (MusicEngine.isPlaying) PromoIcon.PAUSE else PromoIcon.PLAY
+            if (MusicEngine.playIntent) PromoIcon.PAUSE else PromoIcon.PLAY
         playFallbackText?.text =
-            if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
+            if (MusicEngine.playIntent) L.t("Pausar") else L.t("Reproducir")
         playButton.contentDescription =
-            if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
+            if (MusicEngine.playIntent) L.t("Pausar") else L.t("Reproducir")
         val shuffleOn = p?.shuffleModeEnabled == true
         shuffleIcon?.iconColor = if (shuffleOn) pal.onAccent else pal.muted
         shuffleButton.background =
@@ -2183,8 +2353,12 @@ class MusicActivity : Activity() {
         // Portada: solo se decodifica al cambiar de canción o
         // cuando los metadatos (con la portada) terminan de leerse.
         val path = MusicEngine.currentPath()
+        // Beta9: incluye la versión de carátula del motor
+        // para repintar cuando el respaldo en segundo
+        // plano trae la portada que Media3 no entregó.
         val artKey = path + ":" +
-            (MusicEngine.player?.mediaMetadata?.artworkData?.size ?: 0)
+            (MusicEngine.player?.mediaMetadata?.artworkData?.size ?: 0) +
+            ":" + MusicEngine.artworkVersion
         if (artKey != lastArtworkPath) {
             lastArtworkPath = artKey
             val art = MusicEngine.currentArtwork()
@@ -2213,6 +2387,7 @@ class MusicActivity : Activity() {
             L.t("Añadir a favoritos o a una lista de reproducción")
         }
         applyCoverTheme(path)
+        updateOutputKind()
         // Datos y letra al día con la canción (v0.3.12).
         runCatching { loadSongExtras() }
         updateProgress()
@@ -2220,11 +2395,13 @@ class MusicActivity : Activity() {
     }
 
     /**
-     * Tema según la carátula (v1.1.0): el fondo toma un
-     * degradado oscuro del color medio de la portada, como
-     * las apps de música de verdad. Sin portada, el fondo
-     * promo de siempre. El texto sigue legible: el color
-     * se oscurece antes de pintar.
+     * Tema según la carátula (v1.1.0; v1.1.4 multicolor:
+     * Kevin pidió todos los colores dominantes, no uno).
+     * Degradado con hasta cinco paradas ponderadas de la
+     * portada —neutros incluidos, tono sin correr— y el
+     * play y la cola toman el acento. Sin portada, promo.
+     * Brillo acotado en PlayerPolish para que el texto
+     * siga legible en claro y oscuro.
      */
     private fun applyCoverTheme(path: String?) {
         val root = rootLayout ?: return
@@ -2236,50 +2413,91 @@ class MusicActivity : Activity() {
             root.background = promoBackground(this, pal)
             window.statusBarColor = pal.bgTop
             window.navigationBarColor = pal.bgBottom
+            if (::queueView.isInitialized) {
+                queueView.setTextColor(pal.accent)
+            }
+            if (::playButton.isInitialized) {
+                playButton.background = promoPlayCircle(pal)
+                playIcon?.iconColor = pal.onAccent
+                playFallbackText?.setTextColor(pal.onAccent)
+            }
             return
         }
-        val avg = runCatching {
+        val theme = runCatching {
             val small = android.graphics.Bitmap.createScaledBitmap(
-                art, 16, 16, true
+                art, 48, 48, true
             )
-            var r = 0L
-            var g = 0L
-            var b = 0L
-            for (x in 0 until 16) for (y in 0 until 16) {
-                val c = small.getPixel(x, y)
-                r += Color.red(c)
-                g += Color.green(c)
-                b += Color.blue(c)
-            }
+            val pixels = IntArray(48 * 48)
+            small.getPixels(pixels, 0, 48, 0, 0, 48, 48)
             if (small !== art) small.recycle()
-            Triple(
-                (r / 256).toInt(), (g / 256).toInt(),
-                (b / 256).toInt()
-            )
+            coverTheme(pixels, pal.dark)
         }.getOrNull() ?: return
-        fun darken(v: Int, f: Float) = (v * f).toInt()
-            .coerceIn(0, 255)
-        val top = Color.rgb(
-            darken(avg.first, 0.45f), darken(avg.second, 0.45f),
-            darken(avg.third, 0.45f)
-        )
-        val bottom = Color.rgb(
-            darken(avg.first, 0.16f), darken(avg.second, 0.16f),
-            darken(avg.third, 0.16f)
-        )
         root.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(top, bottom)
+            GradientDrawable.Orientation.TL_BR,
+            theme.stops.toIntArray()
         )
-        window.statusBarColor = top
-        window.navigationBarColor = bottom
+        window.statusBarColor = theme.top
+        window.navigationBarColor = theme.bottom
+        if (::queueView.isInitialized) {
+            queueView.setTextColor(theme.accent)
+        }
+        if (::playButton.isInitialized) {
+            // Beta8 (captura gris de Kevin): acento neutro
+            // se funde con el fondo; ahí el play conserva
+            // el degradado promo turquesa→azul. Con acento
+            // vivo, degradado de carátula con anillo claro
+            // e icono blanco u oscuro según luminancia.
+            if (coverAccentIsNeutral(theme.accent)) {
+                playButton.background = promoPlayCircle(pal)
+                    .apply {
+                        setStroke(dp(2), pal.onAccent)
+                    }
+                playIcon?.iconColor = pal.onAccent
+                playFallbackText?.setTextColor(pal.onAccent)
+            } else {
+                playButton.background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(theme.accent, theme.mid)
+                ).apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(dp(2), pal.onAccent)
+                }
+                val iconColor = iconColorOn(theme.accent)
+                playIcon?.iconColor = iconColor
+                playFallbackText?.setTextColor(iconColor)
+            }
+        }
+        if (::artFrame.isInitialized) {
+            artFrame.background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(theme.accent, theme.bottom)
+            ).apply { cornerRadius = dp(24).toFloat() }
+        }
     }
 
-    /** Botón del ecualizador según esté encendido (v0.3.26). */
+    /** Botón del ecualizador según esté encendido (v0.3.26).
+     *  Beta8 (captura gris de Kevin): fondo sólido siempre
+     *  —degradado promo encendido, panel opaco con borde
+     *  turquesa apagado— para que no se funda con el tema
+     *  gris de la carátula. */
     private fun updateEqButton() {
         val button = eqButton ?: return
         val on = PlumaEq.processor.settings.enabled
-        button.background = promoPill(this, pal, on)
+        button.background = if (on) {
+            GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(pal.accent, pal.accent2)
+            ).apply {
+                cornerRadius = dp(999).toFloat()
+                setStroke(dp(2), pal.onAccent)
+            }
+        } else {
+            GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(pal.panel)
+                setStroke(dp(2), pal.accent)
+            }
+        }
         eqIcon?.iconColor = if (on) pal.onAccent else pal.accent
         eqLabel?.setTextColor(if (on) pal.onAccent else pal.text)
         button.contentDescription =
@@ -2288,9 +2506,8 @@ class MusicActivity : Activity() {
 
     private fun updateProgress() {
         if (!::seekBar.isInitialized || seeking) return
-        val p = MusicEngine.player ?: return
-        val duration = if (p.duration > 0) p.duration else 0
-        val position = p.currentPosition.coerceAtLeast(0)
+        val duration = MusicEngine.currentDurationMs()
+        val position = MusicEngine.currentPositionMs()
         seekBar.progress =
             if (duration > 0) (position * 1000 / duration).toInt() else 0
         timeView.text = formatTime(position)
@@ -2298,21 +2515,21 @@ class MusicActivity : Activity() {
             if (duration > 0) "-${formatTime(maxOf(0, duration - position))}"
             else formatTime(0)
         val wantedIcon =
-            if (MusicEngine.isPlaying) PromoIcon.PAUSE else PromoIcon.PLAY
+            if (MusicEngine.playIntent) PromoIcon.PAUSE else PromoIcon.PLAY
         if (playIcon != null && playIcon?.icon != wantedIcon) {
             playIcon?.icon = wantedIcon
             playButton.contentDescription =
-                if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
+                if (MusicEngine.playIntent) L.t("Pausar") else L.t("Reproducir")
         }
         // Lírica sincronizada con la posición (v0.3.12).
         runCatching { syncLyrics() }
-        val wantedSymbol = if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
+        val wantedSymbol = if (MusicEngine.playIntent) L.t("Pausar") else L.t("Reproducir")
         if (playFallbackText != null &&
             playFallbackText?.text?.toString() != wantedSymbol
         ) {
             playFallbackText?.text = wantedSymbol
             playButton.contentDescription =
-                if (MusicEngine.isPlaying) L.t("Pausar") else L.t("Reproducir")
+                if (MusicEngine.playIntent) L.t("Pausar") else L.t("Reproducir")
         }
     }
 

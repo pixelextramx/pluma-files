@@ -6,13 +6,16 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.widget.RemoteViews
 
 /**
- * Widget de música para la pantalla de inicio (v1.1.0):
- * título, artista y anterior / reproducir-pausar / siguiente.
+ * Widget de música para la pantalla de inicio (v1.1.0;
+ * v1.1.4, Kevin eligió 6: portada y progreso): carátula,
+ * título, artista, barra con tiempos y anterior /
+ * reproducir-pausar / siguiente.
  *
  * Los botones llegan como broadcast a este mismo receiver
  * (exportado=false; los PendingIntent explícitos sí se
@@ -69,6 +72,19 @@ class MusicWidget : AppWidgetProvider() {
         private const val ACTION_NEXT =
             "com.plumafiles.app.WIDGET_NEXT"
 
+        private var lastProgressUpdateMs = 0L
+
+        /** Progreso en vivo (v1.1.4): el tick del motor lo
+         *  pide seguido; aquí se frena a 1 s y solo si hay
+         *  widget colocado, para no gastar batería en
+         *  RemoteViews que nadie ve. */
+        fun updateProgress(context: Context) {
+            val now = System.currentTimeMillis()
+            if (now - lastProgressUpdateMs < 1000L) return
+            lastProgressUpdateMs = now
+            update(context)
+        }
+
         /** Refresca todos los widgets de música colocados. */
         fun update(context: Context) {
             runCatching {
@@ -97,9 +113,41 @@ class MusicWidget : AppWidgetProvider() {
                 R.id.widget_artist,
                 MusicEngine.currentArtist().ifEmpty { "Pluma Files" }
             )
+            // Portada v1.1.4: reducida a 160 px para el
+            // parcel del widget; sin carátula, el logo.
+            val cover = MusicEngine.currentArtwork()
+            if (cover != null) {
+                val small = runCatching {
+                    Bitmap.createScaledBitmap(cover, 160, 160, true)
+                }.getOrNull()
+                if (small != null) {
+                    views.setImageViewBitmap(R.id.widget_cover, small)
+                } else {
+                    views.setImageViewResource(
+                        R.id.widget_cover, R.drawable.pluma_logo
+                    )
+                }
+            } else {
+                views.setImageViewResource(
+                    R.id.widget_cover, R.drawable.pluma_logo
+                )
+            }
+            val position = MusicEngine.currentPositionMs()
+            val duration = MusicEngine.currentDurationMs()
+            views.setProgressBar(
+                R.id.widget_progress, 1000,
+                (miniProgressFraction(position, duration) * 1000)
+                    .toInt(),
+                false
+            )
+            views.setTextViewText(
+                R.id.widget_time,
+                "${formatWidgetTime(position)} / " +
+                    formatWidgetTime(duration)
+            )
             views.setTextViewText(
                 R.id.widget_play,
-                if (MusicEngine.isPlaying) "⏸" else "▶"
+                if (MusicEngine.playIntent) "⏸" else "▶"
             )
             views.setOnClickPendingIntent(
                 R.id.widget_prev,
@@ -132,6 +180,11 @@ class MusicWidget : AppWidgetProvider() {
                 )
             )
             return views
+        }
+
+        private fun formatWidgetTime(ms: Long): String {
+            val total = (ms / 1000).coerceAtLeast(0)
+            return "%d:%02d".format(total / 60, total % 60)
         }
 
         private fun broadcastIntent(

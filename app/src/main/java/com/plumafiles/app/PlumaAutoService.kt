@@ -238,7 +238,7 @@ class PlumaAutoService : MediaBrowserService() {
     private fun refreshSession() {
         val s = session ?: return
         runCatching {
-            val playing = MusicEngine.isPlaying
+            val playing = MusicEngine.playIntent
             val state = when {
                 playing -> PlaybackState.STATE_PLAYING
                 MusicEngine.active -> PlaybackState.STATE_PAUSED
